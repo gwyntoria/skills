@@ -28,6 +28,12 @@ if (($# == 0)) || [[ ! $indent =~ ^[0-9]+$ || (-n $dialect && $dialect != bash &
     exit 2
 fi
 
+script_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
+# shellcheck source-path=SCRIPTDIR
+# shellcheck source=lib/path.sh
+source "$script_dir/lib/path.sh" || exit 1
+check_mode_extend_path
+
 result=0
 missing=()
 for tool in shfmt shellcheck; do
