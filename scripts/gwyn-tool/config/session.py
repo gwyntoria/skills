@@ -24,6 +24,15 @@ from agents.lifecycle import Lifecycle
 from agents.statusline_settings import BUNDLED_STATUSLINES
 
 from .screen import Back, Quit, paint
+from .results import (
+    VIEWS,
+    LAYOUTS,
+    RepoResult,
+    SkillOutcome,
+    SkillInstallReport,
+    extract_error_reason,
+    render_skill_results,
+)
 from .execution import (
     AGENTS,
     BUNDLES,
@@ -576,12 +585,90 @@ class SkillInstall(Installation):
             action="Install",
             default=True,
         ):
-            self.session.perform("Skill / Install results", self.apply)
+            self.run_install()
+
+    def run_install(self):
+        execution = Execution(self.screen, self.session.work)
+        execution.title = "Skill / Install results"
+        with redirect_stdout(execution), redirect_stderr(execution):
+            report = self.apply(execution)
+        self.session.failed |= bool(execution.failed)
+        self.screen.views(
+            "Skill / Install results",
+            lambda view, layout, width: render_skill_results(
+                report, view, layout, width
+            ),
+            views=VIEWS,
+            layouts=LAYOUTS,
+        )
+
+    def target_labels(self):
+        labels = []
+        if "codex" in self.agents:
+            labels.append("Shared")
+        if "claude-code" in self.agents:
+            labels.append("Claude Code")
+        if self.link_antigravity:
+            labels.append("Antigravity CLI")
+        return tuple(labels)
+
+    def build_report(
+        self, catalog_errors, repo_outcomes, link_outcomes, notice
+    ):
+        repos = []
+        ordered = dict.fromkeys(
+            (
+                *(source.repository for source in SKILL_SOURCES),
+                *self.selected,
+                *catalog_errors,
+            )
+        )
+        for repository in ordered:
+            if repository in catalog_errors:
+                repos.append(
+                    RepoResult(
+                        repository, catalog_error=catalog_errors[repository]
+                    )
+                )
+                continue
+            if repository not in self.selected:
+                continue
+            installed, reason = repo_outcomes[repository]
+            if not installed:
+                skills = tuple(
+                    SkillOutcome(name, False, reason)
+                    for name in self.selected[repository]
+                )
+            else:
+                skills = tuple(
+                    self.skill_outcome(name, link_outcomes.get(name))
+                    for name in self.selected[repository]
+                )
+            repos.append(RepoResult(repository, skills))
+        return SkillInstallReport(
+            scope=self.scope.title(),
+            agents=self.target_labels(),
+            repos=tuple(repos),
+            notice=notice,
+        )
+
+    @staticmethod
+    def skill_outcome(name, link_outcome):
+        if link_outcome is None:
+            return SkillOutcome(name, True)
+        status, detail = link_outcome
+        if status == "failed":
+            return SkillOutcome(name, False, detail)
+        if status == "skipped":
+            return SkillOutcome(name, True, detail)
+        return SkillOutcome(name, True)
 
     def apply(self, execution):
-        for _, message in self.errors.values():
+        catalog_errors = {}
+        for spec, (_, message) in self.errors.items():
             execution.failed += 1
             execution.report(f"Unavailable: {message}")
+            catalog_errors[spec[2]] = message.removeprefix(f"{spec[1]}: ")
         if self.scope == "project" and self.session.project == Path("/"):
             raise ValueError("Refusing to use / as a project directory.")
         env = node_environment(self.session.home)
@@ -592,6 +679,7 @@ class SkillInstall(Installation):
         npx = require("npx", env)
         scope = ["--global"] if self.scope == "global" else []
         linked_names = []
+        repo_outcomes = {}
         for repository, names in self.selected.items():
             source = KAMI_ARCHIVE if repository == KAMI else GITHUB + repository
             command = [
@@ -611,15 +699,27 @@ class SkillInstall(Installation):
             def install():
                 execution.command(command, cwd=self.session.project, env=env)
 
+            start = len(execution.lines)
             installed = execution.item(
                 f"{repository}: {', '.join(names)}", install
             )
-            if installed and self.link_antigravity:
-                linked_names.extend(names)
+            if installed:
+                repo_outcomes[repository] = (True, "")
+                if self.link_antigravity:
+                    linked_names.extend(names)
+            else:
+                reason = extract_error_reason(
+                    execution.last_error, execution.lines[start:]
+                )
+                repo_outcomes[repository] = (False, reason)
+        link_outcomes, notice = ({}, "")
         if linked_names:
-            execution.link_antigravity_skills(
+            link_outcomes, notice = execution.link_antigravity_skills(
                 self.session.home, dict.fromkeys(linked_names)
             )
+        return self.build_report(
+            catalog_errors, repo_outcomes, link_outcomes, notice
+        )
 
 
 class RuleInstall(Installation):

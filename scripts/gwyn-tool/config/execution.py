@@ -87,6 +87,7 @@ class Execution:
         self.failed = 0
         self.completed = 0
         self.title = ""
+        self.last_error = None
 
     def write(self, text):
         fragments = text.split("\n")
@@ -111,6 +112,7 @@ class Execution:
         self.progress([text])
 
     def item(self, label, operation, *args):
+        self.last_error = None
         self.report(paint("1;36", f"==> {label}"))
         try:
             if operation(*args) is False:
@@ -119,6 +121,7 @@ class Execution:
             self.report("Cancelled.")
         except ACTION_ERRORS as error:
             self.failed += 1
+            self.last_error = error
             self.report(paint("1;31", f"FAIL {label}: {error}"))
             return False
         else:
@@ -180,13 +183,11 @@ class Execution:
                     if os.path.realpath(folder) == os.path.realpath(shared)
                     else "retained existing directory link"
                 )
-                self.report(
-                    paint(
-                        "1;33",
-                        f"Skipped Antigravity skill links: {note}: {display(path)}",
-                    )
+                message = (
+                    f"Skipped Antigravity skill links: {note}: {display(path)}"
                 )
-                return
+                self.report(paint("1;33", message))
+                return {}, message
         try:
             folder.mkdir(parents=True, exist_ok=True)
             directory_fd = os.open(
@@ -197,18 +198,33 @@ class Execution:
             self.report(
                 paint("1;31", f"FAIL Antigravity CLI skill links: {error}")
             )
-            return
+            reason = f"Antigravity CLI link failed: {error}"
+            return {name: ("failed", reason) for name in names}, ""
+        outcomes = {}
         try:
             for name in names:
-                self.item(
+                linked = self.item(
                     f"Link Antigravity skill: {name}",
                     self.link_skill,
                     shared / installed_skill_name(name),
                     folder,
                     directory_fd,
                 )
+                if linked:
+                    outcomes[name] = ("linked", "")
+                elif self.last_error is not None:
+                    outcomes[name] = (
+                        "failed",
+                        f"Antigravity CLI link failed: {self.last_error}",
+                    )
+                else:
+                    outcomes[name] = (
+                        "skipped",
+                        "Antigravity CLI link skipped: already exists",
+                    )
         finally:
             os.close(directory_fd)
+        return outcomes, ""
 
     def link_skill(self, source, folder, directory_fd):
         destination = folder / source.name

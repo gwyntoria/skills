@@ -561,6 +561,47 @@ class Screen:
                 continue
             offset = self.scroll(key, offset, lines)
 
+    def views(self, title, render, *, views, layouts=()):
+        view_index = 0
+        layout_index = 0
+        offset = 0
+        base_footer = "↑↓ Scroll  │  Enter / Esc Main menu  │  q Exit"
+        while True:
+            width = self.window.getmaxyx()[1] - 1
+            raw = (
+                render(view_index, layout_index, width)
+                if layouts
+                else render(view_index, width)
+            )
+            lines = self.details(raw)
+            offset = self.scroll(-1, offset, lines)
+            hints = [f"← {views[view_index]} →"]
+            if layouts:
+                hints.append(f"Tab {layouts[layout_index]}")
+            hints.append(base_footer)
+            self.display(
+                title,
+                lines,
+                "  │  ".join(hints),
+                offset=offset,
+            )
+            key = self.key()
+            if key in (*BACK, *ENTER):
+                return
+            if key in QUIT:
+                raise Quit
+            if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
+                step = -1 if key == curses.KEY_LEFT else 1
+                view_index = (view_index + step) % len(views)
+                offset = 0
+                continue
+            if layouts and key in (9, curses.KEY_BTAB):
+                step = -1 if key == curses.KEY_BTAB else 1
+                layout_index = (layout_index + step) % len(layouts)
+                offset = 0
+                continue
+            offset = self.scroll(key, offset, lines)
+
     def downloads(self, title, jobs, *, cancel=True):
         _, columns = self.window.getmaxyx()
         ordered = sorted(
