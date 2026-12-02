@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from .screen import ANSI, paint
 
 
-LAYOUTS = ("A: Status", "B: Table")
+LAYOUTS = ("A: Table", "B: Status")
 VIEWS = ("Brief", "Detailed")
 
 
@@ -134,7 +134,7 @@ def repo_failure_reason(repo):
     return f"{len(reasons)} errors" if reasons else "install failed"
 
 
-def layout_a_failed_repo(repo, brief):
+def status_failed_repo(repo, brief):
     if brief:
         if repo.catalog_error:
             count = "catalog unavailable"
@@ -164,7 +164,7 @@ def layout_a_failed_repo(repo, brief):
     return rows
 
 
-def layout_a_succeeded_repo(repo, brief):
+def status_succeeded_repo(repo, brief):
     if brief:
         count = (
             f"{len(repo.ok_skills)}/{len(repo.skills)} skills"
@@ -186,7 +186,7 @@ def layout_a_succeeded_repo(repo, brief):
     return rows
 
 
-def render_layout_a(report, view_index, _width):
+def render_status(report, view_index, _width):
     """Status Buckets: Failed section first, then Succeeded, grouped by repo."""
     brief = view_index == 0
     ok_skills, fail_skills, catalog_errors, ok_repos, fail_repos = totals(
@@ -204,7 +204,7 @@ def render_layout_a(report, view_index, _width):
             paint("1;33", f"{plural(catalog_errors, 'catalog')} unavailable")
         )
     lines = [
-        mode_bar(view_index, 0),
+        mode_bar(view_index, 1),
         "",
         f"Results: {', '.join(summary_parts)}",
         paint("2", f"{report.scope} · {', '.join(report.agents)}"),
@@ -217,13 +217,13 @@ def render_layout_a(report, view_index, _width):
             [repo for repo in report.repos if repo.has_failure],
             "1;31",
             f"Failed · {plural(fail_repos, 'repository', 'repositories')}",
-            layout_a_failed_repo,
+            status_failed_repo,
         ),
         (
             [repo for repo in report.repos if repo.has_success],
             "1;32",
             f"Succeeded · {plural(ok_repos, 'repository', 'repositories')}",
-            layout_a_succeeded_repo,
+            status_succeeded_repo,
         ),
     )
     for repos, color, heading, format_repo in sections:
@@ -237,7 +237,7 @@ def render_layout_a(report, view_index, _width):
     return lines
 
 
-def layout_b_brief(report, width):
+def table_brief(report, width):
     repo_col = max(16, *(len(repo.repository) for repo in report.repos))
     header = f"{'Repository':<{repo_col}}  {'Status':<9}  {'OK':>3}  {'Fail':>4}  Note"
     lines = [
@@ -264,7 +264,7 @@ def layout_b_brief(report, width):
     return lines
 
 
-def layout_b_repo_badge(repo):
+def table_repo_badge(repo):
     if repo.catalog_error:
         return paint("1;31", "[✗ catalog unavailable]")
     if repo.status == "ok":
@@ -277,13 +277,13 @@ def layout_b_repo_badge(repo):
     return paint("1;31", f"[✗ 0/{len(repo.skills)} failed]")
 
 
-def layout_b_detailed(report, width):
+def table_detailed(report, width):
     lines = []
     for index, repo in enumerate(report.repos):
         if index:
             lines.append("")
         lines.append(
-            f"{paint('1;36', '▸')} {paint('1', repo.repository)}  {layout_b_repo_badge(repo)}"
+            f"{paint('1;36', '▸')} {paint('1', repo.repository)}  {table_repo_badge(repo)}"
         )
         if repo.catalog_error:
             lines.append(f"  {paint('1;31', '✗')} {repo.catalog_error}")
@@ -310,7 +310,7 @@ def layout_b_detailed(report, width):
     return lines
 
 
-def render_layout_b(report, view_index, width):
+def render_table(report, view_index, width):
     """Repo Dashboard: table in Brief, compact per-repo cards in Detailed."""
     ok_skills, fail_skills, catalog_errors, _, _ = totals(report)
     clean_repos = sum(repo.status == "ok" for repo in report.repos)
@@ -324,7 +324,7 @@ def render_layout_b(report, view_index, width):
         summary += f"  ·  {paint('1;33', f'{catalog_errors} catalog err')}"
 
     header = [
-        mode_bar(view_index, 1),
+        mode_bar(view_index, 0),
         "",
         summary,
         paint("2", f"{report.scope} · {', '.join(report.agents)}"),
@@ -336,13 +336,13 @@ def render_layout_b(report, view_index, width):
     if not report.repos:
         return [*header, "No installation results."]
     body = (
-        layout_b_brief(report, width)
+        table_brief(report, width)
         if view_index == 0
-        else layout_b_detailed(report, width)
+        else table_detailed(report, width)
     )
     return [*header, *body]
 
 
 def render_skill_results(report, view_index, layout_index, width):
-    renderers = (render_layout_a, render_layout_b)
+    renderers = (render_table, render_status)
     return renderers[layout_index](report, view_index, width)
