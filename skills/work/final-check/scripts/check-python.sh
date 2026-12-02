@@ -21,7 +21,7 @@ script_dir=$(cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/path.sh
 source "$script_dir/lib/path.sh" || exit 1
-check_mode_extend_path
+final_check_extend_path
 
 if ! command -v ruff >/dev/null; then
     printf 'Ruff is missing. Install it with:\n' >&2

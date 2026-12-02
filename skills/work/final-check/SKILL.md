@@ -1,5 +1,5 @@
 ---
-name: check-mode
+name: final-check
 description: Automatically invoke this skill as the final check for every task that creates or modifies a Python, Shell, or Markdown file or edits code comments. Run the applicable formatting, linting, and manual checks on the files changed by the task.
 ---
 
@@ -47,7 +47,7 @@ Keep comments whose removal would cost maintainers information. Review comments 
 Include `status`, `scope`, and `verification` in the final reply's verification section, in that order. When `/check` is also active, put these lines under its `verification` field.
 
 ```text
-status: check-mode blocked — markdownlint-cli2 is missing
+status: final-check blocked — markdownlint-cli2 is missing
 scope: 1 file — README.md
 verification:
 - bash "$skill_dir/scripts/check-markdown.sh" -- "README.md" → exit 1

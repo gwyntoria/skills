@@ -3,7 +3,7 @@
 # Extend PATH for non-login, non-interactive shells on Linux/Ubuntu and macOS
 # without overriding caller-supplied entries placed ahead of system directories.
 
-_check_mode_version_gt() {
+_final_check_version_gt() {
     local a=${1#v} b=${2#v}
     local -a pa pb
     IFS=. read -ra pa <<<"$a"
@@ -24,7 +24,7 @@ _check_mode_version_gt() {
     return 1
 }
 
-_check_mode_npm_prefix_bin() {
+_final_check_npm_prefix_bin() {
     local prefix=${NPM_CONFIG_PREFIX:-${npm_config_prefix:-}}
     if [[ -z $prefix ]]; then
         local npmrc=${NPM_CONFIG_USERCONFIG:-${HOME:+$HOME/.npmrc}}
@@ -61,7 +61,7 @@ _check_mode_npm_prefix_bin() {
     printf '%s/bin\n' "$prefix"
 }
 
-_check_mode_nvm_node_bin() {
+_final_check_nvm_node_bin() {
     local nvm_dir=${NVM_DIR:-${HOME:+$HOME/.nvm}}
     [[ -n $nvm_dir && -d $nvm_dir/versions/node ]] || return 1
 
@@ -107,7 +107,7 @@ _check_mode_nvm_node_bin() {
         if [[ $target != v && $ver != "$target" && $ver != "$target".* ]]; then
             continue
         fi
-        if [[ -z $best_ver ]] || _check_mode_version_gt "$ver" "$best_ver"; then
+        if [[ -z $best_ver ]] || _final_check_version_gt "$ver" "$best_ver"; then
             best_ver=$ver
             best_bin=$dir
         fi
@@ -118,7 +118,7 @@ _check_mode_nvm_node_bin() {
             [[ -d $dir ]] || continue
             ver=${dir%/bin}
             ver=${ver##*/}
-            if [[ -z $best_ver ]] || _check_mode_version_gt "$ver" "$best_ver"; then
+            if [[ -z $best_ver ]] || _final_check_version_gt "$ver" "$best_ver"; then
                 best_ver=$ver
                 best_bin=$dir
             fi
@@ -131,7 +131,7 @@ _check_mode_nvm_node_bin() {
     printf '%s\n' "$best_bin"
 }
 
-check_mode_extend_path() {
+final_check_extend_path() {
     local -a prefix_entries=() system_and_after=()
     local seen_paths=:
     local seen_system=0
@@ -185,7 +185,7 @@ check_mode_extend_path() {
         candidates+=("$PIPX_BIN_DIR")
     fi
 
-    if npm_bin=$(_check_mode_npm_prefix_bin); then
+    if npm_bin=$(_final_check_npm_prefix_bin); then
         candidates+=("$npm_bin")
     fi
     if [[ -n ${HOME:-} ]]; then
@@ -211,7 +211,7 @@ check_mode_extend_path() {
         [[ -n ${FNM_DIR:-} ]] && candidates+=("$FNM_DIR/aliases/default/bin")
     fi
 
-    if nvm_bin=$(_check_mode_nvm_node_bin); then
+    if nvm_bin=$(_final_check_nvm_node_bin); then
         candidates+=("$nvm_bin")
     fi
 

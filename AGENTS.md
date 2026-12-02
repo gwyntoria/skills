@@ -4,7 +4,7 @@ This repo mainly contains personal rules and skills used by agents, as well as s
 
 ## Files Check
 
-After editing Python, Shell, Markdown, or code comments, follow [check-mode](skills/work/check-mode/SKILL.md) for the scripts and manual checks that apply.
+After editing Python, Shell, Markdown, or code comments, follow [final-check](skills/work/final-check/SKILL.md) for the scripts and manual checks that apply.
 
 ## Testing
 
