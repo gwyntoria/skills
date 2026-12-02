@@ -422,7 +422,7 @@ class Screen:
         return {curses.KEY_HOME: 0, curses.KEY_END: length - 1}.get(key, cursor)
 
     def home(self):
-        return self.choose("AGENT CONFIG", HOME_ITEMS, numbered=False)
+        return self.choose("Agent Config", HOME_ITEMS, numbered=False)
 
     def choose(self, title, labels, default=0, *, numbered=True):
         if labels and isinstance(labels[0], tuple):
