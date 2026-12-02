@@ -55,6 +55,96 @@ class SkillInstallReport:
     notice: str = ""
 
 
+@dataclass(frozen=True)
+class FailedItem:
+    repository: str
+    skill: str | None = None
+    reason: str = ""
+
+    @property
+    def label(self):
+        if self.skill is None:
+            return f"{self.repository} (catalog)"
+        return f"{self.repository} / {self.skill}"
+
+
+def failed_items(report):
+    """Collect all failed entries uniformly (catalog errors and failed skills)."""
+    items = []
+    for repo in report.repos:
+        if repo.catalog_error:
+            items.append(FailedItem(repo.repository, reason=repo.catalog_error))
+            continue
+        for skill in repo.failed_skills:
+            items.append(
+                FailedItem(
+                    repo.repository,
+                    skill.name,
+                    skill.note or "install failed",
+                )
+            )
+    return items
+
+
+def has_failures(report):
+    return any(repo.has_failure for repo in report.repos)
+
+
+def merge_retry_report(report, retried_repos, notice=""):
+    """Merge retried repo results back into an existing install report."""
+    merged = []
+    for repo in report.repos:
+        update = retried_repos.get(repo.repository)
+        if update is None:
+            merged.append(repo)
+            continue
+        if repo.catalog_error:
+            merged.append(update)
+            continue
+        by_name = {skill.name: skill for skill in update.skills}
+        seen = {skill.name for skill in repo.skills}
+        skills = [by_name.get(skill.name, skill) for skill in repo.skills]
+        skills.extend(
+            skill for skill in update.skills if skill.name not in seen
+        )
+        merged.append(RepoResult(repo.repository, tuple(skills)))
+    return SkillInstallReport(
+        scope=report.scope,
+        agents=report.agents,
+        repos=tuple(merged),
+        notice=notice,
+    )
+
+
+def results_actions(report, *, retried=False):
+    count = len(failed_items(report))
+    if count:
+        return (
+            f"{paint('1;96', f'▸ [r] Retry all ({count})')}"
+            f"    {paint('1', '[p] Pick failed…')}"
+            f"    {paint('2', '[Enter] Done')}"
+        )
+    if retried:
+        return (
+            f"{paint('1;32', '✓ No failed items')}"
+            f"    {paint('1;96', '▸ [Enter] Done')}"
+        )
+    return None
+
+
+def results_hints(report):
+    return ("r Retry all", "p Pick") if has_failures(report) else ()
+
+
+def picker_labels(items):
+    return [
+        f"{paint('1', item.label)}  {paint('2', f'— {item.reason}')}"
+        if item.reason
+        else paint("1", item.label)
+        for item in items
+    ]
+
+
 def extract_error_reason(error, output_lines):
     for line in reversed(output_lines):
         cleaned = ANSI.sub("", line).strip()

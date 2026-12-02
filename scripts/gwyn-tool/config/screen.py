@@ -438,7 +438,7 @@ class Screen:
             ]
         return self.menu(title, labels, default, numbered=numbered)
 
-    def multi(self, title, labels, selected):
+    def multi(self, title, labels, selected, *, footer=None):
         def lines():
             return [
                 (label, selection_mark(index in selected))
@@ -453,7 +453,7 @@ class Screen:
                 if key == ord("a"):
                     selected.update(range(len(labels)))
 
-        self.menu(title, lines, toggle=toggle)
+        self.menu(title, lines, toggle=toggle, footer=footer)
         return sorted(selected)
 
     def details(self, lines):
@@ -561,11 +561,40 @@ class Screen:
                 continue
             offset = self.scroll(key, offset, lines)
 
-    def views(self, title, render, *, views, layouts=()):
-        view_index = 0
-        layout_index = 0
+    @staticmethod
+    def views_footer(view_label, layout_label, extra_hints):
+        hints = [f"← {view_label} →"]
+        if layout_label:
+            hints.append(f"Tab {layout_label}")
+        hints.extend(extra_hints)
+        hints.append("↑↓ Scroll  │  Enter / Esc Main menu  │  q Exit")
+        return "  │  ".join(hints)
+
+    @staticmethod
+    def cycle_view(key, view_index, view_count, layout_index, layout_count):
+        if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
+            step = -1 if key == curses.KEY_LEFT else 1
+            return (view_index + step) % view_count, layout_index
+        if layout_count and key in (9, curses.KEY_BTAB):
+            step = -1 if key == curses.KEY_BTAB else 1
+            return view_index, (layout_index + step) % layout_count
+        return view_index, layout_index
+
+    def views(
+        self,
+        title,
+        render,
+        *,
+        views,
+        layouts=(),
+        actions=None,
+        extra_hints=(),
+        hotkeys=None,
+        view_index=0,
+        layout_index=0,
+    ):
         offset = 0
-        base_footer = "↑↓ Scroll  │  Enter / Esc Main menu  │  q Exit"
+        action_rows = int(actions is not None)
         while True:
             width = self.window.getmaxyx()[1] - 1
             raw = (
@@ -573,34 +602,36 @@ class Screen:
                 if layouts
                 else render(view_index, width)
             )
+            if actions is not None:
+                raw = [*raw, ""]
             lines = self.details(raw)
-            offset = self.scroll(-1, offset, lines)
-            hints = [f"← {views[view_index]} →"]
-            if layouts:
-                hints.append(f"Tab {layouts[layout_index]}")
-            hints.append(base_footer)
+            offset = self.scroll(-1, offset, lines, action_rows=action_rows)
+            footer = self.views_footer(
+                views[view_index],
+                layouts[layout_index] if layouts else "",
+                extra_hints,
+            )
             self.display(
                 title,
                 lines,
-                "  │  ".join(hints),
+                footer,
                 offset=offset,
+                actions=actions,
             )
             key = self.key()
             if key in (*BACK, *ENTER):
-                return
+                return None
             if key in QUIT:
                 raise Quit
-            if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
-                step = -1 if key == curses.KEY_LEFT else 1
-                view_index = (view_index + step) % len(views)
-                offset = 0
+            if hotkeys and key in hotkeys:
+                return hotkeys[key], view_index, layout_index
+            next_view, next_layout = self.cycle_view(
+                key, view_index, len(views), layout_index, len(layouts)
+            )
+            if (next_view, next_layout) != (view_index, layout_index):
+                view_index, layout_index, offset = next_view, next_layout, 0
                 continue
-            if layouts and key in (9, curses.KEY_BTAB):
-                step = -1 if key == curses.KEY_BTAB else 1
-                layout_index = (layout_index + step) % len(layouts)
-                offset = 0
-                continue
-            offset = self.scroll(key, offset, lines)
+            offset = self.scroll(key, offset, lines, action_rows=action_rows)
 
     def downloads(self, title, jobs, *, cancel=True):
         _, columns = self.window.getmaxyx()

@@ -23,13 +23,20 @@ from content.removal import Removal
 from agents.lifecycle import Lifecycle
 from agents.statusline_settings import BUNDLED_STATUSLINES
 
-from .screen import Back, Quit, paint
+from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
     LAYOUTS,
     RepoResult,
     SkillOutcome,
     SkillInstallReport,
+    plural,
+    failed_items,
+    has_failures,
+    picker_labels,
+    results_hints,
+    results_actions,
+    merge_retry_report,
     extract_error_reason,
     render_skill_results,
 )
@@ -592,14 +599,207 @@ class SkillInstall(Installation):
         execution.title = "Skill / Install results"
         with redirect_stdout(execution), redirect_stderr(execution):
             report = self.apply(execution)
-        self.session.failed |= bool(execution.failed)
-        self.screen.views(
-            "Skill / Install results",
-            lambda view, layout, width: render_skill_results(
-                report, view, layout, width
-            ),
-            views=VIEWS,
-            layouts=LAYOUTS,
+        view_index = 0
+        layout_index = 0
+        retry_round = 0
+        try:
+            while True:
+                items = failed_items(report)
+                hotkeys = (
+                    {
+                        ord("r"): "retry_all",
+                        ord("R"): "retry_all",
+                        ord("p"): "pick",
+                        ord("P"): "pick",
+                    }
+                    if items
+                    else None
+                )
+                choice = self.screen.views(
+                    "Skill / Install results",
+                    lambda view, layout, width, current=report: (
+                        render_skill_results(current, view, layout, width)
+                    ),
+                    views=VIEWS,
+                    layouts=LAYOUTS,
+                    actions=results_actions(report, retried=retry_round > 0),
+                    extra_hints=results_hints(report),
+                    hotkeys=hotkeys,
+                    view_index=view_index,
+                    layout_index=layout_index,
+                )
+                if choice is None:
+                    return
+                action, view_index, layout_index = choice
+                targets = (
+                    items
+                    if action == "retry_all"
+                    else self.pick_retry_items(items)
+                )
+                if not targets:
+                    continue
+                updated = self.retry_items(report, targets, retry_round + 1)
+                if updated is not report:
+                    retry_round += 1
+                    report = updated
+        finally:
+            self.session.failed |= has_failures(report)
+
+    def pick_retry_items(self, items):
+        selected = set(range(len(items)))
+        footer = (
+            f"{number_shortcut(len(items))}  │  ↑↓ Move  │  Space Toggle  │  "
+            "a All  │  n None  │  Enter Retry  │  Esc Back  │  q Exit"
+        )
+        try:
+            picked = self.screen.multi(
+                "Skill / Install results / Pick failed items to retry",
+                picker_labels(items),
+                selected,
+                footer=footer,
+            )
+        except Back:
+            return []
+        return [items[index] for index in picked]
+
+    def choose_recovered_skills(self, source, names):
+        explicit = set()
+        if self.scope == "global":
+            defaults = set(source.defaults.split())
+            explicit.update(
+                (source.repository, name) for name in names if name in defaults
+            )
+        selection = Selection({source.repository: names}, explicit, skills=True)
+        try:
+            selection.choose(
+                self.screen, f"{self.title} / Retry recovered catalog"
+            )
+        except Back:
+            return []
+        return [
+            name
+            for name in names
+            if (source.repository, name) in selection.selected
+        ]
+
+    def retry_catalogs(self, repositories):
+        sources_by_repo = {
+            source.repository: source for source in SKILL_SOURCES
+        }
+        sources = [
+            sources_by_repo[repo]
+            for repo in repositories
+            if repo in sources_by_repo
+        ]
+        if not sources:
+            return {}, {}, False
+        try:
+            data, errors = self.session.catalogs.load(
+                "Retry / Skill catalogs",
+                [skill_spec(source) for source in sources],
+                self.screen.downloads,
+            )
+        except Back:
+            return {}, {}, True
+        failed_repos = {}
+        retry_selected = {}
+        for source in sources:
+            spec = skill_spec(source)
+            if spec in errors:
+                self.errors[spec] = errors[spec]
+                failed_repos[source.repository] = RepoResult(
+                    source.repository,
+                    catalog_error=errors[spec][1].removeprefix(f"{spec[1]}: "),
+                )
+                continue
+            self.errors.pop(spec, None)
+            names = data[spec][0]
+            chosen = (
+                list(names)
+                if len(names) == 1
+                else self.choose_recovered_skills(source, names)
+            )
+            if chosen:
+                retry_selected[source.repository] = chosen
+                self.selected[source.repository] = chosen
+        return failed_repos, retry_selected, False
+
+    def retry_items(self, report, targets, retry_round):
+        catalog_repos = [
+            item.repository for item in targets if item.skill is None
+        ]
+        retry_selected = {}
+        for item in targets:
+            if item.skill is not None:
+                retry_selected.setdefault(item.repository, []).append(
+                    item.skill
+                )
+        retried_repos = {}
+        if catalog_repos:
+            retried_repos, recovered_selected, cancelled = self.retry_catalogs(
+                catalog_repos
+            )
+            if cancelled:
+                return report
+            for repository, names in recovered_selected.items():
+                retry_selected[repository] = names
+
+        link_notice = ""
+        if retry_selected:
+            execution = Execution(self.screen, self.session.work)
+            execution.title = f"Skill / Retry results (#{retry_round})"
+            with redirect_stdout(execution), redirect_stderr(execution):
+                try:
+                    repo_outcomes, link_outcomes, link_notice = (
+                        self.install_selected(execution, retry_selected)
+                    )
+                except ACTION_ERRORS as error:
+                    reason = str(error) or "retry failed"
+                    repo_outcomes = {
+                        repo: (False, reason) for repo in retry_selected
+                    }
+                    link_outcomes = {}
+            for repository, names in retry_selected.items():
+                retried_repos[repository] = self.repo_result(
+                    repository, names, repo_outcomes[repository], link_outcomes
+                )
+
+        if not retried_repos:
+            return report
+        return self.finalize_retry_report(
+            report, retried_repos, retry_round, link_notice
+        )
+
+    @staticmethod
+    def finalize_retry_report(report, retried_repos, retry_round, link_notice):
+        merged = merge_retry_report(report, retried_repos)
+        recovered = sum(
+            len(repo.ok_skills)
+            for repo in retried_repos.values()
+            if not repo.catalog_error
+        )
+        still_failed = sum(
+            1 if repo.catalog_error else len(repo.failed_skills)
+            for repo in retried_repos.values()
+        )
+        remaining = len(failed_items(merged))
+        if remaining == 0:
+            notice = (
+                f"Retry #{retry_round}: {plural(recovered, 'item')} succeeded — "
+                "all failures resolved."
+            )
+        else:
+            notice = (
+                f"Retry #{retry_round}: {recovered} succeeded, "
+                f"{still_failed} failed ({remaining} remaining)."
+            )
+        if link_notice:
+            notice = f"{notice} · {link_notice}"
+        return SkillInstallReport(
+            scope=merged.scope,
+            agents=merged.agents,
+            repos=merged.repos,
+            notice=notice,
         )
 
     def target_labels(self):
@@ -611,6 +811,17 @@ class SkillInstall(Installation):
         if self.link_antigravity:
             labels.append("Antigravity CLI")
         return tuple(labels)
+
+    def repo_result(self, repository, names, outcome, link_outcomes):
+        installed, reason = outcome
+        if not installed:
+            skills = tuple(SkillOutcome(name, False, reason) for name in names)
+        else:
+            skills = tuple(
+                self.skill_outcome(name, link_outcomes.get(name))
+                for name in names
+            )
+        return RepoResult(repository, skills)
 
     def build_report(
         self, catalog_errors, repo_outcomes, link_outcomes, notice
@@ -633,18 +844,14 @@ class SkillInstall(Installation):
                 continue
             if repository not in self.selected:
                 continue
-            installed, reason = repo_outcomes[repository]
-            if not installed:
-                skills = tuple(
-                    SkillOutcome(name, False, reason)
-                    for name in self.selected[repository]
+            repos.append(
+                self.repo_result(
+                    repository,
+                    self.selected[repository],
+                    repo_outcomes[repository],
+                    link_outcomes,
                 )
-            else:
-                skills = tuple(
-                    self.skill_outcome(name, link_outcomes.get(name))
-                    for name in self.selected[repository]
-                )
-            repos.append(RepoResult(repository, skills))
+            )
         return SkillInstallReport(
             scope=self.scope.title(),
             agents=self.target_labels(),
@@ -663,12 +870,7 @@ class SkillInstall(Installation):
             return SkillOutcome(name, True, detail)
         return SkillOutcome(name, True)
 
-    def apply(self, execution):
-        catalog_errors = {}
-        for spec, (_, message) in self.errors.items():
-            execution.failed += 1
-            execution.report(f"Unavailable: {message}")
-            catalog_errors[spec[2]] = message.removeprefix(f"{spec[1]}: ")
+    def install_selected(self, execution, selected_by_repo):
         if self.scope == "project" and self.session.project == Path("/"):
             raise ValueError("Refusing to use / as a project directory.")
         env = node_environment(self.session.home)
@@ -680,7 +882,7 @@ class SkillInstall(Installation):
         scope = ["--global"] if self.scope == "global" else []
         linked_names = []
         repo_outcomes = {}
-        for repository, names in self.selected.items():
+        for repository, names in selected_by_repo.items():
             source = KAMI_ARCHIVE if repository == KAMI else GITHUB + repository
             command = [
                 npx,
@@ -696,8 +898,8 @@ class SkillInstall(Installation):
                 "--yes",
             ]
 
-            def install():
-                execution.command(command, cwd=self.session.project, env=env)
+            def install(cmd=command):
+                execution.command(cmd, cwd=self.session.project, env=env)
 
             start = len(execution.lines)
             installed = execution.item(
@@ -717,6 +919,17 @@ class SkillInstall(Installation):
             link_outcomes, notice = execution.link_antigravity_skills(
                 self.session.home, dict.fromkeys(linked_names)
             )
+        return repo_outcomes, link_outcomes, notice
+
+    def apply(self, execution):
+        catalog_errors = {}
+        for spec, (_, message) in self.errors.items():
+            execution.failed += 1
+            execution.report(f"Unavailable: {message}")
+            catalog_errors[spec[2]] = message.removeprefix(f"{spec[1]}: ")
+        repo_outcomes, link_outcomes, notice = self.install_selected(
+            execution, self.selected
+        )
         return self.build_report(
             catalog_errors, repo_outcomes, link_outcomes, notice
         )
