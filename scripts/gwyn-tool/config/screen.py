@@ -353,17 +353,14 @@ class Screen:
             self.display(
                 title,
                 labels,
-                self.menu_footer(footer, toggle, numbered, len(labels), digits),
+                self.menu_footer(footer, toggle, len(labels), digits),
                 cursor=cursor,
                 offset=offset,
                 number_width=len(str(len(labels))) + 2 if numbered else 0,
             )
             key = self.key()
             self.navigate(key)
-            if numbered:
-                key, cursor, digits = self.numbered_key(
-                    key, cursor, digits, labels
-                )
+            key, cursor, digits = self.numbered_key(key, cursor, digits, labels)
             cursor = self.move(key, cursor, len(labels))
             if key == ord("c") and continue_key:
                 return None
@@ -373,7 +370,7 @@ class Screen:
                 toggle(key, cursor)
 
     @staticmethod
-    def menu_footer(footer, toggle, numbered, count, digits):
+    def menu_footer(footer, toggle, count, digits):
         if digits:
             return f"Number {digits}  │  Enter Select  │  Backspace Edit  │  Esc Back"
         if callable(footer):
@@ -387,7 +384,7 @@ class Screen:
                 "↑↓ Move  │  Space Toggle  │  a All  │  n None  │  "
                 "Enter Continue  │  Esc Back  │  q Exit"
             )
-        return f"{number_shortcut(count)}  │  {footer}" if numbered else footer
+        return f"{number_shortcut(count)}  │  {footer}"
 
     @staticmethod
     def numbered_key(key, cursor, digits, labels):
