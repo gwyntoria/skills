@@ -71,8 +71,8 @@ CTX_GREEN = (166, 227, 161)
 CTX_YELLOW = (249, 226, 175)
 CTX_RED = (243, 139, 168)
 
-RATE_WARN_PCT = 70
-RATE_ALERT_PCT = 90
+QUOTA_WARN_PCT = 30
+QUOTA_ALERT_PCT = 10
 WIDTH_MARGIN = 2
 ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
@@ -365,7 +365,7 @@ def matches_quota_window(bucket_id: str, window: str) -> bool:
     )
 
 
-def quota_used_pct(bucket: object) -> int | None:
+def quota_remaining_pct(bucket: object) -> int | None:
     if not isinstance(bucket, dict) or bucket.get("disabled") is True:
         return None
     remaining = bucket.get("remaining_fraction")
@@ -376,10 +376,10 @@ def quota_used_pct(bucket: object) -> int | None:
     ):
         return None
     clamped = max(0.0, min(1.0, float(remaining)))
-    return round((1.0 - clamped) * 100.0)
+    return round(clamped * 100.0)
 
 
-def select_quota_used_pct(
+def select_quota_remaining_pct(
     quota: dict, window: str, preferred_prefixes: tuple[str, ...]
 ) -> int | None:
     fallback: int | None = None
@@ -388,22 +388,22 @@ def select_quota_used_pct(
             bucket_id, window
         ):
             continue
-        used_pct = quota_used_pct(bucket)
-        if used_pct is None:
+        remaining_pct = quota_remaining_pct(bucket)
+        if remaining_pct is None:
             continue
         if preferred_prefixes and bucket_id.lower().startswith(
             preferred_prefixes
         ):
-            return used_pct
+            return remaining_pct
         if fallback is None:
-            fallback = used_pct
+            fallback = remaining_pct
     return fallback
 
 
-def rate_color(pct: int) -> tuple[int, int, int]:
-    if pct >= RATE_ALERT_PCT:
+def quota_color(remaining_pct: int) -> tuple[int, int, int]:
+    if remaining_pct <= QUOTA_ALERT_PCT:
         return CTX_RED
-    if pct >= RATE_WARN_PCT:
+    if remaining_pct <= QUOTA_WARN_PCT:
         return CTX_YELLOW
     return CTX_GREEN
 
@@ -425,10 +425,10 @@ def build_quota_text(payload: dict) -> str | None:
 
     parts: list[str] = []
     for label, window in (("5h", "5h"), ("7d", "weekly")):
-        used_pct = select_quota_used_pct(quota, window, prefixes)
-        if used_pct is not None:
+        remaining_pct = select_quota_remaining_pct(quota, window, prefixes)
+        if remaining_pct is not None:
             parts.append(
-                f"{fg(FG_MUTED)}{label} {fg(rate_color(used_pct))}{used_pct}%"
+                f"{fg(FG_MUTED)}{label} {fg(quota_color(remaining_pct))}{remaining_pct}%"
             )
     if not parts:
         return None
