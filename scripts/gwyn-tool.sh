@@ -23,7 +23,7 @@ usage() {
     printf 'Arguments:\n'
     printf '  -c, config      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
     printf '  -h, help        Show this help message\n'
-    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI and Homebrew, including supported Agent plugins and extensions.\n'
+    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI, Homebrew and npm global packages, including supported Agent plugins and extensions.\n'
     printf 'Updates run directly from the installed script.\n'
 }
 
@@ -483,13 +483,14 @@ run_agents() {
     draw_progress "$TASK_CURRENT" "$TASK_TOTAL" Agents "$group_status"
 }
 
-# 外层固定三个任务；Agent 明细独立于外层计数。
+# 外层固定四个任务；Agent 明细独立于外层计数。
 run_tasks() {
     TASK_CURRENT=0
-    TASK_TOTAL=3
+    TASK_TOTAL=4
     run_update Skills npx npx skills update -g -y
     run_agents
     run_update 'Homebrew Packages' brew brew upgrade --no-ask
+    run_update 'npm Global Packages' npm npm update -g
 }
 
 # 把 RESULTS 渲染成尾部汇总。
