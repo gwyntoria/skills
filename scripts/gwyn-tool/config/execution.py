@@ -13,6 +13,7 @@ from agents.list_installed import AGENTS, executable_entries
 from agents.statusline_settings import BUNDLED_STATUSLINES, install_setting
 
 from .screen import Back, paint, stream_command
+from .results import extract_error_reason
 
 
 BUNDLES = {
@@ -128,23 +129,50 @@ class Execution:
             self.completed += 1
         return True
 
-    def install_agent(self, agent, home, statusline, environment):
+    def run_item(self, label, operation, *args):
+        start = len(self.lines)
+        ok = self.item(label, operation, *args)
+        reason = (
+            ""
+            if ok
+            else extract_error_reason(self.last_error, self.lines[start:])
+        )
+        return label, ok, reason
+
+    def install_agent(self, agent, home, statusline, environment, items=None):
         label = cli_label(agent)
-        if self.item(label, self.install_cli, agent, home, environment):
-            spec = BUNDLED_STATUSLINES.get(agent)
-            if spec is not None:
-                self.item(spec.label, self.statusline, spec, home, statusline)
-            elif agent == "pi":
-                for package in BUNDLES[agent]:
-                    self.item(
-                        package, self.install_pi_package, package, environment
-                    )
-        else:
-            for bundle in BUNDLES.get(agent, ()):
+        bundles = BUNDLES.get(agent, ())
+        wanted = {label, *bundles} if items is None else set(items)
+        outcomes = []
+        cli_ok = True
+        if label in wanted:
+            outcome = self.run_item(
+                label, self.install_cli, agent, home, environment
+            )
+            cli_ok = outcome[1]
+            outcomes.append(outcome)
+        spec = BUNDLED_STATUSLINES.get(agent)
+        for bundle in bundles:
+            if bundle not in wanted:
+                continue
+            if not cli_ok:
+                reason = f"skipped because {label} installation failed"
                 self.failed += 1
-                self.report(
-                    f"{bundle}: skipped because {label} installation failed"
+                self.report(f"{bundle}: {reason}")
+                outcomes.append((bundle, False, reason))
+            elif spec is not None:
+                outcomes.append(
+                    self.run_item(
+                        spec.label, self.statusline, spec, home, statusline
+                    )
                 )
+            elif agent == "pi":
+                outcomes.append(
+                    self.run_item(
+                        bundle, self.install_pi_package, bundle, environment
+                    )
+                )
+        return outcomes
 
     def install_pi_package(self, package, environment):
         self.command(["pi", "install", package], env=environment)

@@ -1,4 +1,4 @@
-"""Structured Skill install results with Brief/Detailed and A/B layouts."""
+"""Structured install results with Brief/Detailed and A/B layouts."""
 
 from dataclasses import dataclass
 
@@ -10,33 +10,33 @@ VIEWS = ("Brief", "Detailed")
 
 
 @dataclass(frozen=True)
-class SkillOutcome:
+class ItemOutcome:
     name: str
     succeeded: bool
     note: str = ""
 
 
 @dataclass(frozen=True)
-class RepoResult:
-    repository: str
-    skills: tuple[SkillOutcome, ...] = ()
+class GroupResult:
+    name: str
+    items: tuple[ItemOutcome, ...] = ()
     catalog_error: str = ""
 
     @property
-    def ok_skills(self):
-        return [skill for skill in self.skills if skill.succeeded]
+    def ok_items(self):
+        return [item for item in self.items if item.succeeded]
 
     @property
-    def failed_skills(self):
-        return [skill for skill in self.skills if not skill.succeeded]
+    def failed_items(self):
+        return [item for item in self.items if not item.succeeded]
 
     @property
     def has_failure(self):
-        return bool(self.catalog_error or self.failed_skills)
+        return bool(self.catalog_error or self.failed_items)
 
     @property
     def has_success(self):
-        return bool(self.ok_skills)
+        return bool(self.ok_items)
 
     @property
     def status(self):
@@ -48,71 +48,111 @@ class RepoResult:
 
 
 @dataclass(frozen=True)
-class SkillInstallReport:
-    scope: str
-    agents: tuple[str, ...]
-    repos: tuple[RepoResult, ...]
+class InstallReport:
+    subtitle: str
+    groups: tuple[GroupResult, ...]
     notice: str = ""
+    group_heading: str = "Repository"
+    group_unit: tuple[str, str] = ("repository", "repositories")
+    group_short: str = "repos"
+    item_unit: tuple[str, str] = ("skill", "skills")
 
 
 @dataclass(frozen=True)
 class FailedItem:
-    repository: str
-    skill: str | None = None
+    group: str
+    item: str | None = None
     reason: str = ""
 
     @property
     def label(self):
-        if self.skill is None:
-            return f"{self.repository} (catalog)"
-        return f"{self.repository} / {self.skill}"
+        if self.item is None:
+            return f"{self.group} (catalog)"
+        return f"{self.group} / {self.item}"
 
 
 def failed_items(report):
-    """Collect all failed entries uniformly (catalog errors and failed skills)."""
+    """Collect all failed entries uniformly (catalog errors and failed items)."""
     items = []
-    for repo in report.repos:
-        if repo.catalog_error:
-            items.append(FailedItem(repo.repository, reason=repo.catalog_error))
+    for group in report.groups:
+        if group.catalog_error:
+            items.append(FailedItem(group.name, reason=group.catalog_error))
             continue
-        for skill in repo.failed_skills:
+        for item in group.failed_items:
             items.append(
                 FailedItem(
-                    repo.repository,
-                    skill.name,
-                    skill.note or "install failed",
+                    group.name,
+                    item.name,
+                    item.note or "install failed",
                 )
             )
     return items
 
 
 def has_failures(report):
-    return any(repo.has_failure for repo in report.repos)
+    return any(group.has_failure for group in report.groups)
 
 
-def merge_retry_report(report, retried_repos, notice=""):
-    """Merge retried repo results back into an existing install report."""
+def merge_retry_report(report, retried_groups, notice=""):
+    """Merge retried group results back into an existing install report."""
     merged = []
-    for repo in report.repos:
-        update = retried_repos.get(repo.repository)
+    for group in report.groups:
+        update = retried_groups.get(group.name)
         if update is None:
-            merged.append(repo)
+            merged.append(group)
             continue
-        if repo.catalog_error:
+        if group.catalog_error:
             merged.append(update)
             continue
-        by_name = {skill.name: skill for skill in update.skills}
-        seen = {skill.name for skill in repo.skills}
-        skills = [by_name.get(skill.name, skill) for skill in repo.skills]
-        skills.extend(
-            skill for skill in update.skills if skill.name not in seen
-        )
-        merged.append(RepoResult(repo.repository, tuple(skills)))
-    return SkillInstallReport(
-        scope=report.scope,
-        agents=report.agents,
-        repos=tuple(merged),
+        by_name = {item.name: item for item in update.items}
+        seen = {item.name for item in group.items}
+        items = [by_name.get(item.name, item) for item in group.items]
+        items.extend(item for item in update.items if item.name not in seen)
+        merged.append(GroupResult(group.name, tuple(items)))
+    return InstallReport(
+        subtitle=report.subtitle,
+        groups=tuple(merged),
         notice=notice,
+        group_heading=report.group_heading,
+        group_unit=report.group_unit,
+        group_short=report.group_short,
+        item_unit=report.item_unit,
+    )
+
+
+def finalize_retry_report(report, retried_groups, retry_round, extra_notice=""):
+    """Merge retry outcomes and compute a summary notice for the report."""
+    merged = merge_retry_report(report, retried_groups)
+    recovered = sum(
+        len(group.ok_items)
+        for group in retried_groups.values()
+        if not group.catalog_error
+    )
+    still_failed = sum(
+        1 if group.catalog_error else len(group.failed_items)
+        for group in retried_groups.values()
+    )
+    remaining = len(failed_items(merged))
+    if remaining == 0:
+        notice = (
+            f"Retry #{retry_round}: {plural(recovered, 'item')} succeeded — "
+            "all failures resolved."
+        )
+    else:
+        notice = (
+            f"Retry #{retry_round}: {recovered} succeeded, "
+            f"{still_failed} failed ({remaining} remaining)."
+        )
+    if extra_notice:
+        notice = f"{notice} · {extra_notice}"
+    return InstallReport(
+        subtitle=merged.subtitle,
+        groups=merged.groups,
+        notice=notice,
+        group_heading=merged.group_heading,
+        group_unit=merged.group_unit,
+        group_short=merged.group_short,
+        item_unit=merged.item_unit,
     )
 
 
@@ -159,12 +199,12 @@ def extract_error_reason(error, output_lines):
 
 
 def totals(report):
-    ok_skills = sum(len(repo.ok_skills) for repo in report.repos)
-    fail_skills = sum(len(repo.failed_skills) for repo in report.repos)
-    catalog_errors = sum(bool(repo.catalog_error) for repo in report.repos)
-    ok_repos = sum(repo.has_success for repo in report.repos)
-    fail_repos = sum(repo.has_failure for repo in report.repos)
-    return ok_skills, fail_skills, catalog_errors, ok_repos, fail_repos
+    ok_items = sum(len(group.ok_items) for group in report.groups)
+    fail_items = sum(len(group.failed_items) for group in report.groups)
+    catalog_errors = sum(bool(group.catalog_error) for group in report.groups)
+    ok_groups = sum(group.has_success for group in report.groups)
+    fail_groups = sum(group.has_failure for group in report.groups)
+    return ok_items, fail_items, catalog_errors, ok_groups, fail_groups
 
 
 def plural(count, singular, plural_word=None):
@@ -213,80 +253,81 @@ def wrap_tokens(tokens, indent, width, prefix=""):
     return lines
 
 
-def repo_failure_reason(repo):
-    if repo.catalog_error:
-        return repo.catalog_error
+def group_failure_reason(group):
+    if group.catalog_error:
+        return group.catalog_error
     reasons = list(
-        dict.fromkeys(skill.note for skill in repo.failed_skills if skill.note)
+        dict.fromkeys(item.note for item in group.failed_items if item.note)
     )
     if len(reasons) == 1:
         return reasons[0]
     return f"{len(reasons)} errors" if reasons else "install failed"
 
 
-def status_failed_repo(repo, brief):
+def status_failed_group(group, brief, item_unit):
+    singular, plural_word = item_unit
     if brief:
-        if repo.catalog_error:
+        if group.catalog_error:
             count = "catalog unavailable"
-        elif repo.has_success:
-            count = f"{len(repo.failed_skills)}/{len(repo.skills)} skills"
+        elif group.has_success:
+            count = (
+                f"{len(group.failed_items)}/{len(group.items)} {plural_word}"
+            )
         else:
-            count = plural(len(repo.failed_skills), "skill")
+            count = plural(len(group.failed_items), singular, plural_word)
         return [
-            f"  {paint('1;31', '✗')} {paint('1', repo.repository)}"
-            f"  {paint('2', f'({count})')}  — {repo_failure_reason(repo)}"
+            f"  {paint('1;31', '✗')} {paint('1', group.name)}"
+            f"  {paint('2', f'({count})')}  — {group_failure_reason(group)}"
         ]
-    if repo.catalog_error:
+    if group.catalog_error:
         return [
-            f"  {paint('1;33', repo.repository)}",
+            f"  {paint('1;33', group.name)}",
             f"    {paint('1;31', '✗')} Catalog unavailable"
-            f"  {paint('2', '—')} {repo.catalog_error}",
+            f"  {paint('2', '—')} {group.catalog_error}",
         ]
     rows = [
-        f"  {paint('1;33', repo.repository)}"
-        f" {paint('2', f'({len(repo.failed_skills)} failed)')}"
+        f"  {paint('1;33', group.name)}"
+        f" {paint('2', f'({len(group.failed_items)} failed)')}"
     ]
-    for skill in repo.failed_skills:
-        reason = f"  {paint('2', '—')} {skill.note}" if skill.note else ""
-        rows.append(
-            f"    {paint('1;31', '✗')} {paint('1', skill.name)}{reason}"
-        )
+    for item in group.failed_items:
+        reason = f"  {paint('2', '—')} {item.note}" if item.note else ""
+        rows.append(f"    {paint('1;31', '✗')} {paint('1', item.name)}{reason}")
     return rows
 
 
-def status_succeeded_repo(repo, brief):
+def status_succeeded_group(group, brief, item_unit):
+    singular, plural_word = item_unit
     if brief:
         count = (
-            f"{len(repo.ok_skills)}/{len(repo.skills)} skills"
-            if repo.has_failure
-            else plural(len(repo.ok_skills), "skill")
+            f"{len(group.ok_items)}/{len(group.items)} {plural_word}"
+            if group.has_failure
+            else plural(len(group.ok_items), singular, plural_word)
         )
         return [
-            f"  {paint('1;32', '✓')} {paint('1', repo.repository)}"
+            f"  {paint('1;32', '✓')} {paint('1', group.name)}"
             f"  {paint('2', f'({count})')}"
         ]
     rows = [
-        f"  {paint('1;33', repo.repository)}"
-        f" {paint('2', f'({len(repo.ok_skills)})')}"
+        f"  {paint('1;33', group.name)} {paint('2', f'({len(group.ok_items)})')}"
     ]
-    digits = len(str(len(repo.ok_skills)))
-    for number, skill in enumerate(repo.ok_skills, 1):
-        note = f"  {paint('33', f'({skill.note})')}" if skill.note else ""
-        rows.append(f"    {number:>{digits}}. {paint('1', skill.name)}{note}")
+    digits = len(str(len(group.ok_items)))
+    for number, item in enumerate(group.ok_items, 1):
+        note = f"  {paint('33', f'({item.note})')}" if item.note else ""
+        rows.append(f"    {number:>{digits}}. {paint('1', item.name)}{note}")
     return rows
 
 
 def render_status(report, view_index, _width):
-    """Status Buckets: Failed section first, then Succeeded, grouped by repo."""
+    """Status Buckets: Failed section first, then Succeeded, grouped by source."""
     brief = view_index == 0
-    ok_skills, fail_skills, catalog_errors, ok_repos, fail_repos = totals(
+    ok_items, fail_items, catalog_errors, ok_groups, fail_groups = totals(
         report
     )
     summary_parts = [
-        paint("1;32" if ok_skills else "2", f"{ok_skills} succeeded"),
+        paint("1;32" if ok_items else "2", f"{ok_items} succeeded"),
         paint(
-            "1;31" if (fail_skills or catalog_errors) else "2",
-            f"{fail_skills} failed",
+            "1;31" if (fail_items or catalog_errors) else "2",
+            f"{fail_items} failed",
         ),
     ]
     if catalog_errors:
@@ -297,94 +338,106 @@ def render_status(report, view_index, _width):
         mode_bar(view_index, 1),
         "",
         f"Results: {', '.join(summary_parts)}",
-        paint("2", f"{report.scope} · {', '.join(report.agents)}"),
+        paint("2", report.subtitle),
     ]
     if report.notice:
         lines.append(paint("33", report.notice))
 
+    group_singular, group_plural = report.group_unit
     sections = (
         (
-            [repo for repo in report.repos if repo.has_failure],
+            [group for group in report.groups if group.has_failure],
             "1;31",
-            f"Failed · {plural(fail_repos, 'repository', 'repositories')}",
-            status_failed_repo,
+            f"Failed · {plural(fail_groups, group_singular, group_plural)}",
+            status_failed_group,
         ),
         (
-            [repo for repo in report.repos if repo.has_success],
+            [group for group in report.groups if group.has_success],
             "1;32",
-            f"Succeeded · {plural(ok_repos, 'repository', 'repositories')}",
-            status_succeeded_repo,
+            f"Succeeded · {plural(ok_groups, group_singular, group_plural)}",
+            status_succeeded_group,
         ),
     )
-    for repos, color, heading, format_repo in sections:
-        if not repos:
+    for groups, color, heading, format_group in sections:
+        if not groups:
             continue
         lines.extend(["", paint(color, heading)])
-        for index, repo in enumerate(repos):
+        for index, group in enumerate(groups):
             if index and not brief:
                 lines.append("")
-            lines.extend(format_repo(repo, brief))
+            lines.extend(format_group(group, brief, report.item_unit))
     return lines
 
 
 def table_brief(report, width):
-    repo_col = max(16, *(len(repo.repository) for repo in report.repos))
-    header = f"{'Repository':<{repo_col}}  {'Status':<9}  {'OK':>3}  {'Fail':>4}  Note"
+    group_col = max(
+        16,
+        len(report.group_heading),
+        *(len(group.name) for group in report.groups),
+    )
+    header = (
+        f"{report.group_heading:<{group_col}}  "
+        f"{'Status':<9}  {'OK':>3}  {'Fail':>4}  Note"
+    )
     lines = [
         paint("1;36", header),
-        paint("2", "─" * min(max(52, width), repo_col + 44)),
+        paint("2", "─" * min(max(52, width), group_col + 44)),
     ]
     status_badges = {
         "ok": ("1;32", "✓ OK"),
         "partial": ("1;33", "! PARTIAL"),
         "failed": ("1;31", "✗ FAIL"),
     }
-    for repo in report.repos:
-        color, text = status_badges[repo.status]
+    for group in report.groups:
+        color, text = status_badges[group.status]
         badge = paint(color, f"{text:<9}")
-        note = "" if repo.status == "ok" else repo_failure_reason(repo)
-        ok_str = "-" if repo.catalog_error else str(len(repo.ok_skills))
-        fail_str = "cat" if repo.catalog_error else str(len(repo.failed_skills))
-        ok_cell = paint("32" if repo.ok_skills else "2", f"{ok_str:>3}")
-        fail_cell = paint("1;31" if repo.has_failure else "2", f"{fail_str:>4}")
+        note = "" if group.status == "ok" else group_failure_reason(group)
+        ok_str = "-" if group.catalog_error else str(len(group.ok_items))
+        fail_str = (
+            "cat" if group.catalog_error else str(len(group.failed_items))
+        )
+        ok_cell = paint("32" if group.ok_items else "2", f"{ok_str:>3}")
+        fail_cell = paint(
+            "1;31" if group.has_failure else "2", f"{fail_str:>4}"
+        )
         lines.append(
-            f"{paint('1', f'{repo.repository:<{repo_col}}')}  {badge}"
+            f"{paint('1', f'{group.name:<{group_col}}')}  {badge}"
             f"  {ok_cell}  {fail_cell}  {paint('2', note)}"
         )
     return lines
 
 
-def table_repo_badge(repo):
-    if repo.catalog_error:
+def table_group_badge(group):
+    if group.catalog_error:
         return paint("1;31", "[✗ catalog unavailable]")
-    if repo.status == "ok":
-        return paint("1;32", f"[✓ {len(repo.ok_skills)}/{len(repo.skills)}]")
-    if repo.status == "partial":
+    if group.status == "ok":
+        return paint("1;32", f"[✓ {len(group.ok_items)}/{len(group.items)}]")
+    if group.status == "partial":
         return paint(
             "1;33",
-            f"[! {len(repo.ok_skills)}/{len(repo.skills)} · {len(repo.failed_skills)} failed]",
+            f"[! {len(group.ok_items)}/{len(group.items)} · {len(group.failed_items)} failed]",
         )
-    return paint("1;31", f"[✗ 0/{len(repo.skills)} failed]")
+    return paint("1;31", f"[✗ 0/{len(group.items)} failed]")
 
 
 def table_detailed(report, width):
     lines = []
-    for index, repo in enumerate(report.repos):
+    for index, group in enumerate(report.groups):
         if index:
             lines.append("")
         lines.append(
-            f"{paint('1;36', '▸')} {paint('1', repo.repository)}  {table_repo_badge(repo)}"
+            f"{paint('1;36', '▸')} {paint('1', group.name)}  {table_group_badge(group)}"
         )
-        if repo.catalog_error:
-            lines.append(f"  {paint('1;31', '✗')} {repo.catalog_error}")
+        if group.catalog_error:
+            lines.append(f"  {paint('1;31', '✗')} {group.catalog_error}")
             continue
-        for skill in repo.failed_skills:
-            detail = f"  {paint('2', '→')} {skill.note}" if skill.note else ""
+        for item in group.failed_items:
+            detail = f"  {paint('2', '→')} {item.note}" if item.note else ""
             lines.append(
-                f"  {paint('1;31', '✗')} {paint('1', skill.name)}{detail}"
+                f"  {paint('1;31', '✗')} {paint('1', item.name)}{detail}"
             )
-        if repo.ok_skills:
-            names = [skill.name for skill in repo.ok_skills]
+        if group.ok_items:
+            names = [item.name for item in group.ok_items]
             wrapped = wrap_tokens(names, "  ", width, prefix="✓ ")
             for row_index, row in enumerate(wrapped):
                 lines.append(
@@ -393,22 +446,23 @@ def table_detailed(report, width):
                     else row
                 )
             lines.extend(
-                f"    {paint('33', '~')} {skill.name}: {paint('2', skill.note)}"
-                for skill in repo.ok_skills
-                if skill.note
+                f"    {paint('33', '~')} {item.name}: {paint('2', item.note)}"
+                for item in group.ok_items
+                if item.note
             )
     return lines
 
 
 def render_table(report, view_index, width):
-    """Repo Dashboard: table in Brief, compact per-repo cards in Detailed."""
-    ok_skills, fail_skills, catalog_errors, _, _ = totals(report)
-    clean_repos = sum(repo.status == "ok" for repo in report.repos)
-    total_skills = ok_skills + fail_skills
+    """Dashboard: table in Brief, compact per-group cards in Detailed."""
+    ok_items, fail_items, catalog_errors, _, _ = totals(report)
+    clean_groups = sum(group.status == "ok" for group in report.groups)
+    total_items = ok_items + fail_items
+    _, item_plural = report.item_unit
 
     summary = (
-        f"{paint('1;32' if ok_skills else '2', f'{ok_skills}/{total_skills} skills')}"
-        f"  ·  {clean_repos}/{len(report.repos)} repos clean"
+        f"{paint('1;32' if ok_items else '2', f'{ok_items}/{total_items} {item_plural}')}"
+        f"  ·  {clean_groups}/{len(report.groups)} {report.group_short} clean"
     )
     if catalog_errors:
         summary += f"  ·  {paint('1;33', f'{catalog_errors} catalog err')}"
@@ -417,13 +471,13 @@ def render_table(report, view_index, width):
         mode_bar(view_index, 0),
         "",
         summary,
-        paint("2", f"{report.scope} · {', '.join(report.agents)}"),
+        paint("2", report.subtitle),
     ]
     if report.notice:
         header.append(paint("33", report.notice))
     header.append("")
 
-    if not report.repos:
+    if not report.groups:
         return [*header, "No installation results."]
     body = (
         table_brief(report, width)
@@ -433,6 +487,6 @@ def render_table(report, view_index, width):
     return [*header, *body]
 
 
-def render_skill_results(report, view_index, layout_index, width):
+def render_install_results(report, view_index, layout_index, width):
     renderers = (render_table, render_status)
     return renderers[layout_index](report, view_index, width)

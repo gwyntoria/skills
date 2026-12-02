@@ -27,18 +27,17 @@ from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
     LAYOUTS,
-    RepoResult,
-    SkillOutcome,
-    SkillInstallReport,
-    plural,
+    GroupResult,
+    ItemOutcome,
+    InstallReport,
     failed_items,
     has_failures,
     picker_labels,
     results_hints,
     results_actions,
-    merge_retry_report,
     extract_error_reason,
-    render_skill_results,
+    finalize_retry_report,
+    render_install_results,
 )
 from .execution import (
     AGENTS,
@@ -213,6 +212,71 @@ class Session:
             start_at_end=True,
         )
 
+    def show_install_results(self, title, report, retry):
+        """Display structured install results with action bar and retry picker."""
+        view_index = 0
+        layout_index = 0
+        retry_round = 0
+        try:
+            while True:
+                items = failed_items(report)
+                hotkeys = (
+                    {
+                        ord("r"): "retry_all",
+                        ord("R"): "retry_all",
+                        ord("p"): "pick",
+                        ord("P"): "pick",
+                    }
+                    if items
+                    else None
+                )
+                choice = self.screen.views(
+                    title,
+                    lambda view, layout, width, current=report: (
+                        render_install_results(current, view, layout, width)
+                    ),
+                    views=VIEWS,
+                    layouts=LAYOUTS,
+                    actions=results_actions(report, retried=retry_round > 0),
+                    extra_hints=results_hints(report),
+                    hotkeys=hotkeys,
+                    view_index=view_index,
+                    layout_index=layout_index,
+                )
+                if choice is None:
+                    return
+                action, view_index, layout_index = choice
+                targets = (
+                    items
+                    if action == "retry_all"
+                    else self.pick_retry_items(title, items)
+                )
+                if not targets:
+                    continue
+                updated = retry(report, targets, retry_round + 1)
+                if updated is not report:
+                    retry_round += 1
+                    report = updated
+        finally:
+            self.failed |= has_failures(report)
+
+    def pick_retry_items(self, title, items):
+        selected = set(range(len(items)))
+        footer = (
+            f"{number_shortcut(len(items))}  │  ↑↓ Move  │  Space Toggle  │  "
+            "a All  │  n None  │  Enter Retry  │  Esc Back  │  q Exit"
+        )
+        try:
+            picked = self.screen.multi(
+                f"{title} / Pick failed items to retry",
+                picker_labels(items),
+                selected,
+                footer=footer,
+            )
+        except Back:
+            return []
+        return [items[index] for index in picked]
+
     def select_agents(self, title, labels, selected):
         return [
             list(labels)[index]
@@ -253,6 +317,28 @@ class Session:
                 self.apply_agent_install(agents)
             return
 
+    def run_agent_install_batch(self, title, plan, statuslines, environment):
+        execution = Execution(self.screen, self.work)
+        execution.title = title
+        groups = {}
+        with redirect_stdout(execution), redirect_stderr(execution):
+            for agent, wanted in plan:
+                outcomes = execution.install_agent(
+                    agent,
+                    self.home,
+                    statuslines.get(agent),
+                    environment,
+                    items=wanted,
+                )
+                groups[AGENTS[agent]] = GroupResult(
+                    AGENTS[agent],
+                    tuple(
+                        ItemOutcome(name, ok, reason)
+                        for name, ok, reason in outcomes
+                    ),
+                )
+        return groups
+
     def apply_agent_install(self, agents):
         statuslines = {}
         for agent in agents:
@@ -270,13 +356,42 @@ class Session:
             environment = node_environment(self.home)
             require("npm", environment)
 
-        def install(execution):
-            for agent in agents:
-                execution.install_agent(
-                    agent, self.home, statuslines.get(agent), environment
-                )
+        groups = self.run_agent_install_batch(
+            "Agent / Install results",
+            [(agent, None) for agent in agents],
+            statuslines,
+            environment,
+        )
+        report = InstallReport(
+            subtitle=f"User-wide · {', '.join(AGENTS[agent] for agent in agents)}",
+            groups=tuple(groups.values()),
+            group_heading="Agent",
+            group_unit=("agent", "agents"),
+            group_short="agents",
+            item_unit=("item", "items"),
+        )
+        agent_by_label = {AGENTS[agent]: agent for agent in agents}
 
-        self.perform("Agent / Install results", install)
+        def retry_agents(current, targets, retry_round):
+            by_agent = {}
+            for target in targets:
+                if target.item is not None and target.group in agent_by_label:
+                    by_agent.setdefault(
+                        agent_by_label[target.group], []
+                    ).append(target.item)
+            if not by_agent:
+                return current
+            retried = self.run_agent_install_batch(
+                f"Agent / Retry results (#{retry_round})",
+                list(by_agent.items()),
+                statuslines,
+                environment,
+            )
+            return finalize_retry_report(current, retried, retry_round)
+
+        self.show_install_results(
+            "Agent / Install results", report, retry_agents
+        )
 
     def agent_lifecycle(self, action):
         selected = self.select_agents(f"Agent / {action}", AGENTS, set())
@@ -599,68 +714,9 @@ class SkillInstall(Installation):
         execution.title = "Skill / Install results"
         with redirect_stdout(execution), redirect_stderr(execution):
             report = self.apply(execution)
-        view_index = 0
-        layout_index = 0
-        retry_round = 0
-        try:
-            while True:
-                items = failed_items(report)
-                hotkeys = (
-                    {
-                        ord("r"): "retry_all",
-                        ord("R"): "retry_all",
-                        ord("p"): "pick",
-                        ord("P"): "pick",
-                    }
-                    if items
-                    else None
-                )
-                choice = self.screen.views(
-                    "Skill / Install results",
-                    lambda view, layout, width, current=report: (
-                        render_skill_results(current, view, layout, width)
-                    ),
-                    views=VIEWS,
-                    layouts=LAYOUTS,
-                    actions=results_actions(report, retried=retry_round > 0),
-                    extra_hints=results_hints(report),
-                    hotkeys=hotkeys,
-                    view_index=view_index,
-                    layout_index=layout_index,
-                )
-                if choice is None:
-                    return
-                action, view_index, layout_index = choice
-                targets = (
-                    items
-                    if action == "retry_all"
-                    else self.pick_retry_items(items)
-                )
-                if not targets:
-                    continue
-                updated = self.retry_items(report, targets, retry_round + 1)
-                if updated is not report:
-                    retry_round += 1
-                    report = updated
-        finally:
-            self.session.failed |= has_failures(report)
-
-    def pick_retry_items(self, items):
-        selected = set(range(len(items)))
-        footer = (
-            f"{number_shortcut(len(items))}  │  ↑↓ Move  │  Space Toggle  │  "
-            "a All  │  n None  │  Enter Retry  │  Esc Back  │  q Exit"
+        self.session.show_install_results(
+            "Skill / Install results", report, self.retry_items
         )
-        try:
-            picked = self.screen.multi(
-                "Skill / Install results / Pick failed items to retry",
-                picker_labels(items),
-                selected,
-                footer=footer,
-            )
-        except Back:
-            return []
-        return [items[index] for index in picked]
 
     def choose_recovered_skills(self, source, names):
         explicit = set()
@@ -707,7 +763,7 @@ class SkillInstall(Installation):
             spec = skill_spec(source)
             if spec in errors:
                 self.errors[spec] = errors[spec]
-                failed_repos[source.repository] = RepoResult(
+                failed_repos[source.repository] = GroupResult(
                     source.repository,
                     catalog_error=errors[spec][1].removeprefix(f"{spec[1]}: "),
                 )
@@ -726,14 +782,12 @@ class SkillInstall(Installation):
 
     def retry_items(self, report, targets, retry_round):
         catalog_repos = [
-            item.repository for item in targets if item.skill is None
+            target.group for target in targets if target.item is None
         ]
         retry_selected = {}
-        for item in targets:
-            if item.skill is not None:
-                retry_selected.setdefault(item.repository, []).append(
-                    item.skill
-                )
+        for target in targets:
+            if target.item is not None:
+                retry_selected.setdefault(target.group, []).append(target.item)
         retried_repos = {}
         if catalog_repos:
             retried_repos, recovered_selected, cancelled = self.retry_catalogs(
@@ -766,40 +820,8 @@ class SkillInstall(Installation):
 
         if not retried_repos:
             return report
-        return self.finalize_retry_report(
+        return finalize_retry_report(
             report, retried_repos, retry_round, link_notice
-        )
-
-    @staticmethod
-    def finalize_retry_report(report, retried_repos, retry_round, link_notice):
-        merged = merge_retry_report(report, retried_repos)
-        recovered = sum(
-            len(repo.ok_skills)
-            for repo in retried_repos.values()
-            if not repo.catalog_error
-        )
-        still_failed = sum(
-            1 if repo.catalog_error else len(repo.failed_skills)
-            for repo in retried_repos.values()
-        )
-        remaining = len(failed_items(merged))
-        if remaining == 0:
-            notice = (
-                f"Retry #{retry_round}: {plural(recovered, 'item')} succeeded — "
-                "all failures resolved."
-            )
-        else:
-            notice = (
-                f"Retry #{retry_round}: {recovered} succeeded, "
-                f"{still_failed} failed ({remaining} remaining)."
-            )
-        if link_notice:
-            notice = f"{notice} · {link_notice}"
-        return SkillInstallReport(
-            scope=merged.scope,
-            agents=merged.agents,
-            repos=merged.repos,
-            notice=notice,
         )
 
     def target_labels(self):
@@ -815,13 +837,13 @@ class SkillInstall(Installation):
     def repo_result(self, repository, names, outcome, link_outcomes):
         installed, reason = outcome
         if not installed:
-            skills = tuple(SkillOutcome(name, False, reason) for name in names)
+            skills = tuple(ItemOutcome(name, False, reason) for name in names)
         else:
             skills = tuple(
                 self.skill_outcome(name, link_outcomes.get(name))
                 for name in names
             )
-        return RepoResult(repository, skills)
+        return GroupResult(repository, skills)
 
     def build_report(
         self, catalog_errors, repo_outcomes, link_outcomes, notice
@@ -837,7 +859,7 @@ class SkillInstall(Installation):
         for repository in ordered:
             if repository in catalog_errors:
                 repos.append(
-                    RepoResult(
+                    GroupResult(
                         repository, catalog_error=catalog_errors[repository]
                     )
                 )
@@ -852,23 +874,22 @@ class SkillInstall(Installation):
                     link_outcomes,
                 )
             )
-        return SkillInstallReport(
-            scope=self.scope.title(),
-            agents=self.target_labels(),
-            repos=tuple(repos),
+        return InstallReport(
+            subtitle=f"{self.scope.title()} · {', '.join(self.target_labels())}",
+            groups=tuple(repos),
             notice=notice,
         )
 
     @staticmethod
     def skill_outcome(name, link_outcome):
         if link_outcome is None:
-            return SkillOutcome(name, True)
+            return ItemOutcome(name, True)
         status, detail = link_outcome
         if status == "failed":
-            return SkillOutcome(name, False, detail)
+            return ItemOutcome(name, False, detail)
         if status == "skipped":
-            return SkillOutcome(name, True, detail)
-        return SkillOutcome(name, True)
+            return ItemOutcome(name, True, detail)
+        return ItemOutcome(name, True)
 
     def install_selected(self, execution, selected_by_repo):
         if self.scope == "project" and self.session.project == Path("/"):
@@ -1047,20 +1068,70 @@ class RuleInstall(Installation):
             action="Install",
             default=True,
         ):
-            self.session.perform("Rule / Install results", self.apply)
+            self.run_install()
+
+    def run_install(self):
+        execution = Execution(self.screen, self.session.work)
+        execution.title = "Rule / Install results"
+        with redirect_stdout(execution), redirect_stderr(execution):
+            groups = self.install_pairs(execution, self.selected)
+        subtitle = (
+            f"Global · {', '.join(AGENTS[agent] for agent in self.agents)}"
+            if self.scope == "global"
+            else f"Project · {self.session.project}"
+        )
+        report = InstallReport(
+            subtitle=subtitle,
+            groups=tuple(groups.values()),
+            group_heading="Source",
+            group_unit=("source", "sources"),
+            group_short="sources",
+            item_unit=("rule", "rules"),
+        )
+        self.session.show_install_results(
+            "Rule / Install results", report, self.retry_items
+        )
+
+    def retry_items(self, report, targets, retry_round):
+        pairs = [
+            (target.group, target.item)
+            for target in targets
+            if target.item is not None
+        ]
+        if not pairs:
+            return report
+        execution = Execution(self.screen, self.session.work)
+        execution.title = f"Rule / Retry results (#{retry_round})"
+        with redirect_stdout(execution), redirect_stderr(execution):
+            try:
+                retried = self.install_pairs(execution, pairs)
+            except ACTION_ERRORS as error:
+                reason = str(error) or "retry failed"
+                grouped = {}
+                for group, name in pairs:
+                    grouped.setdefault(group, []).append(
+                        ItemOutcome(name, False, reason)
+                    )
+                retried = {
+                    group: GroupResult(group, tuple(items))
+                    for group, items in grouped.items()
+                }
+        return finalize_retry_report(report, retried, retry_round)
 
     def waza_ref(self):
         return (self.waza / "resolved-commit").read_text().strip()
 
-    def fetch_waza(self, execution):
+    def fetch_waza(self, execution, pairs):
         if not self.waza:
-            return
+            return {}
         rules = self.waza / "rules"
         specs = [
             ("waza-body", f"Rule / {name}", name, self.waza_ref())
-            for group, name in self.selected
+            for group, name in pairs
             if group == "Waza" and not (rules / f"{name}.md").is_file()
         ]
+        if not specs:
+            return {}
 
         def loading(title, jobs):
             self.screen.downloads(title, jobs, cancel=False)
@@ -1070,10 +1141,17 @@ class RuleInstall(Installation):
         for spec, (_, directory) in data.items():
             (directory / "rule.md").replace(rules / f"{spec[2]}.md")
         retry = [spec for spec, (status, _) in errors.items() if status != 2]
-        for _, message in errors.values():
+        download_errors = {}
+        for spec, (_, message) in errors.items():
             execution.report(message)
+            download_errors[spec[2]] = message.removeprefix(f"{spec[1]}: ")
         if retry:
             self.fetch_waza_fallback(execution, title, retry, loading, rules)
+        return {
+            name: reason
+            for name, reason in download_errors.items()
+            if not (rules / f"{name}.md").is_file()
+        }
 
     def fetch_waza_fallback(self, execution, title, retry, loading, rules):
         spec = (
@@ -1091,12 +1169,15 @@ class RuleInstall(Installation):
             if path.is_file():
                 (rules / path.name).write_bytes(path.read_bytes())
 
-    def apply(self, execution):
-        self.fetch_waza(execution)
-        for group, name in self.selected:
+    def install_pairs(self, execution, pairs):
+        download_errors = self.fetch_waza(execution, pairs)
+        grouped = {}
+        for group, name in pairs:
             waza = group == "Waza"
             directory = self.waza if waza else self.session.root
-            execution.item(
+            source = directory / "rules" / f"{name}.md"
+            start = len(execution.lines)
+            ok = execution.item(
                 f"{group} / {name}",
                 installation.install,
                 self.session.home,
@@ -1104,9 +1185,25 @@ class RuleInstall(Installation):
                 self.scope,
                 self.agents,
                 name,
-                directory / "rules" / f"{name}.md",
+                source,
                 waza,
             )
+            if ok:
+                outcome = ItemOutcome(name, True)
+            else:
+                reason = (
+                    download_errors.get(name)
+                    if waza and not source.is_file() and name in download_errors
+                    else extract_error_reason(
+                        execution.last_error, execution.lines[start:]
+                    )
+                )
+                outcome = ItemOutcome(name, False, reason)
+            grouped.setdefault(group, []).append(outcome)
+        return {
+            group: GroupResult(group, tuple(items))
+            for group, items in grouped.items()
+        }
 
 
 class ContentRemoval:
