@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Custom Powerline statusline script for Antigravity CLI (agy)."""
 
-from datetime import datetime
-import json
 import os
+import re
+import sys
+import json
+import math
 import socket
 import subprocess
-import sys
+from datetime import datetime
+
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
@@ -28,16 +31,16 @@ ICON_TOOL = "\uf0ad"
 ICON_OTHER = "\uf110"
 
 # Catppuccin Mocha-inspired 24-bit palette
-BG_HOST = (137, 180, 250)     # Blue
+BG_HOST = (137, 180, 250)  # Blue
 FG_HOST = (24, 24, 37)
-BG_DIR = (49, 50, 68)         # Surface0
+BG_DIR = (49, 50, 68)  # Surface0
 FG_DIR = (205, 214, 244)
-BG_GIT = (69, 71, 90)         # Surface1
+BG_GIT = (69, 71, 90)  # Surface1
 FG_GIT = (166, 227, 161)
-BG_TIME = (30, 30, 46)        # Base
+BG_TIME = (30, 30, 46)  # Base
 FG_TIME = (166, 173, 200)
 
-BG_MODEL = (203, 166, 247)    # Mauve
+BG_MODEL = (203, 166, 247)  # Mauve
 FG_MODEL = (24, 24, 37)
 BG_STATE_IDLE = (166, 227, 161)
 BG_STATE_WORK = (249, 226, 175)
@@ -46,10 +49,17 @@ BG_STATE_OTHER = (180, 190, 254)
 FG_STATE = (24, 24, 37)
 BG_CTX = (49, 50, 68)
 FG_CTX = (205, 214, 244)
+BG_TOKENS = (69, 71, 90)
+FG_TOKENS_NUM = (137, 220, 235)
+FG_MUTED = (166, 173, 200)
+BG_QUOTA = (49, 50, 68)
 
 CTX_GREEN = (166, 227, 161)
 CTX_YELLOW = (249, 226, 175)
 CTX_RED = (243, 139, 168)
+
+RATE_WARN_PCT = 70
+RATE_ALERT_PCT = 90
 
 
 def fg(rgb: tuple[int, int, int]) -> str:
@@ -81,7 +91,11 @@ def format_dir(cwd: str) -> str:
     if not cwd:
         return "~"
     home = os.path.expanduser("~")
-    display = "~" + cwd[len(home):] if cwd == home or cwd.startswith(home + os.sep) else cwd
+    display = (
+        "~" + cwd[len(home) :]
+        if cwd == home or cwd.startswith(home + os.sep)
+        else cwd
+    )
     parts = [p for p in display.split(os.sep) if p]
     if display.startswith("~"):
         if len(parts) > 3:
@@ -92,12 +106,64 @@ def format_dir(cwd: str) -> str:
     return display
 
 
+def _parse_branch_ab(line: str) -> tuple[int, int]:
+    ahead = 0
+    behind = 0
+    for token in line[len("# branch.ab ") :].split():
+        if token.startswith("+"):
+            ahead = int(token[1:] or 0)
+        elif token.startswith("-"):
+            behind = int(token[1:] or 0)
+    return ahead, behind
+
+
+def _parse_git_porcelain(stdout: str) -> dict:
+    branch = ""
+    oid = ""
+    info = {
+        "ahead": 0,
+        "behind": 0,
+        "staged": 0,
+        "modified": 0,
+        "untracked": 0,
+    }
+    for line in stdout.splitlines():
+        if line.startswith("# branch.head "):
+            branch = line[len("# branch.head ") :].strip()
+        elif line.startswith("# branch.oid "):
+            oid = line[len("# branch.oid ") :].strip()
+        elif line.startswith("# branch.ab "):
+            info["ahead"], info["behind"] = _parse_branch_ab(line)
+        elif line.startswith(("1 ", "2 ")):
+            xy = line.split(" ", 2)[1]
+            info["staged"] += int(len(xy) >= 2 and xy[0] != ".")
+            info["modified"] += int(len(xy) >= 2 and xy[1] != ".")
+        elif line.startswith("u "):
+            info["modified"] += 1
+        elif line.startswith("? "):
+            info["untracked"] += 1
+
+    if branch == "(detached)":
+        branch = f"@{oid[:7]}" if oid and oid != "(initial)" else "@HEAD"
+    elif not branch:
+        branch = "HEAD"
+    return {"branch": branch, **info}
+
+
 def get_git_status(cwd: str) -> dict | None:
     if not cwd or not os.path.isdir(cwd):
         return None
     try:
         proc = subprocess.run(
-            ["git", "--no-optional-locks", "-C", cwd, "status", "--porcelain=v2", "--branch"],
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                cwd,
+                "status",
+                "--porcelain=v2",
+                "--branch",
+            ],
             capture_output=True,
             text=True,
             timeout=1.0,
@@ -108,55 +174,13 @@ def get_git_status(cwd: str) -> dict | None:
 
     if proc.returncode != 0:
         return None
-
-    branch = ""
-    oid = ""
-    ahead = 0
-    behind = 0
-    staged = 0
-    modified = 0
-    untracked = 0
-
-    for line in proc.stdout.splitlines():
-        if line.startswith("# branch.head "):
-            branch = line[len("# branch.head "):].strip()
-        elif line.startswith("# branch.oid "):
-            oid = line[len("# branch.oid "):].strip()
-        elif line.startswith("# branch.ab "):
-            for token in line[len("# branch.ab "):].split():
-                if token.startswith("+"):
-                    ahead = int(token[1:] or 0)
-                elif token.startswith("-"):
-                    behind = int(token[1:] or 0)
-        elif line.startswith(("1 ", "2 ")):
-            xy = line.split(" ", 2)[1]
-            if len(xy) >= 2:
-                if xy[0] != ".":
-                    staged += 1
-                if xy[1] != ".":
-                    modified += 1
-        elif line.startswith("u "):
-            modified += 1
-        elif line.startswith("? "):
-            untracked += 1
-
-    if branch == "(detached)":
-        branch = f"@{oid[:7]}" if oid and oid != "(initial)" else "@HEAD"
-    elif not branch:
-        branch = "HEAD"
-
-    return {
-        "branch": branch,
-        "ahead": ahead,
-        "behind": behind,
-        "staged": staged,
-        "modified": modified,
-        "untracked": untracked,
-    }
+    return _parse_git_porcelain(proc.stdout)
 
 
 def build_git_text(info: dict) -> str:
-    pieces = [f"{fg(FG_GIT)}{BOLD}{ICON_GIT} {info['branch']}{RESET}{bg(BG_GIT)}"]
+    pieces = [
+        f"{fg(FG_GIT)}{BOLD}{ICON_GIT} {info['branch']}{RESET}{bg(BG_GIT)}"
+    ]
     counts: list[str] = []
     if info["staged"]:
         counts.append(f"{fg((166, 227, 161))}+{info['staged']}")
@@ -190,10 +214,132 @@ def build_context_text(ctx: dict) -> str:
     return f"{fg(bar_color)}{ICON_CTX} {bar} {pct:.0f}%"
 
 
+def to_non_negative_int(value: object) -> int:
+    if isinstance(value, bool):
+        return 0
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return max(0, int(value))
+    if isinstance(value, str):
+        try:
+            return max(0, int(value))
+        except ValueError:
+            return 0
+    return 0
+
+
+def scale_tokens(count: int) -> str:
+    if count >= 1_000_000:
+        return f"{count // 1_000_000}.{(count % 1_000_000) // 100_000}M"
+    if count >= 1_000:
+        return f"{count // 1_000}.{(count % 1_000) // 100}K"
+    return str(count)
+
+
+def build_tokens_text(ctx: dict) -> str:
+    in_tokens = to_non_negative_int(ctx.get("total_input_tokens"))
+    out_tokens = to_non_negative_int(ctx.get("total_output_tokens"))
+    text = f"{fg(FG_TOKENS_NUM)}{scale_tokens(in_tokens)} {fg(FG_MUTED)}in"
+    if out_tokens > 0:
+        text += (
+            f" {fg(FG_MUTED)}· {fg(FG_TOKENS_NUM)}{scale_tokens(out_tokens)}"
+            f" {fg(FG_MUTED)}out"
+        )
+    return text
+
+
+def matches_quota_window(bucket_id: str, window: str) -> bool:
+    lowered = bucket_id.lower()
+    tokens = set(re.split(r"[^a-z0-9]+", lowered))
+    if window == "5h":
+        return (
+            "5h" in tokens or "five_hour" in lowered or "five-hour" in lowered
+        )
+    return (
+        "weekly" in tokens
+        or "7d" in tokens
+        or "seven_day" in lowered
+        or "seven-day" in lowered
+    )
+
+
+def quota_used_pct(bucket: object) -> int | None:
+    if not isinstance(bucket, dict) or bucket.get("disabled") is True:
+        return None
+    remaining = bucket.get("remaining_fraction")
+    if (
+        isinstance(remaining, bool)
+        or not isinstance(remaining, (int, float))
+        or not math.isfinite(remaining)
+    ):
+        return None
+    clamped = max(0.0, min(1.0, float(remaining)))
+    return round((1.0 - clamped) * 100.0)
+
+
+def select_quota_used_pct(
+    quota: dict, window: str, preferred_prefixes: tuple[str, ...]
+) -> int | None:
+    fallback: int | None = None
+    for bucket_id, bucket in quota.items():
+        if not isinstance(bucket_id, str) or not matches_quota_window(
+            bucket_id, window
+        ):
+            continue
+        used_pct = quota_used_pct(bucket)
+        if used_pct is None:
+            continue
+        if preferred_prefixes and bucket_id.lower().startswith(
+            preferred_prefixes
+        ):
+            return used_pct
+        if fallback is None:
+            fallback = used_pct
+    return fallback
+
+
+def rate_color(pct: int) -> tuple[int, int, int]:
+    if pct >= RATE_ALERT_PCT:
+        return CTX_RED
+    if pct >= RATE_WARN_PCT:
+        return CTX_YELLOW
+    return CTX_GREEN
+
+
+def build_quota_text(payload: dict) -> str | None:
+    quota = payload.get("quota")
+    if not isinstance(quota, dict) or not quota:
+        return None
+    model = payload.get("model") or {}
+    model_hint = (
+        f"{model.get('id') or ''} {model.get('display_name') or ''}".lower()
+    )
+    if "gemini" in model_hint:
+        prefixes: tuple[str, ...] = ("gemini-", "gemini_")
+    elif model_hint.strip():
+        prefixes = ("3p-", "3p_", "claude-", "claude_", "gpt-", "gpt_")
+    else:
+        prefixes = ()
+
+    parts: list[str] = []
+    for label, window in (("5h", "5h"), ("7d", "weekly")):
+        used_pct = select_quota_used_pct(quota, window, prefixes)
+        if used_pct is not None:
+            parts.append(
+                f"{fg(FG_MUTED)}{label} {fg(rate_color(used_pct))}{used_pct}%"
+            )
+    if not parts:
+        return None
+    return f" {fg(FG_MUTED)}· ".join(parts)
+
+
 def format_model_label(model: dict) -> str:
     model_name = str(model.get("display_name") or model.get("id") or "unknown")
     effort = str(model.get("effort") or "").strip()
-    if effort and f"({effort.lower()})" not in model_name.lower() and f"[{effort.lower()}]" not in model_name.lower():
+    if (
+        effort
+        and f"({effort.lower()})" not in model_name.lower()
+        and f"[{effort.lower()}]" not in model_name.lower()
+    ):
         return f"{model_name} [{effort}]"
     return model_name
 
@@ -206,7 +352,12 @@ def build_statusline(payload: dict) -> str:
         segments.append((BG_HOST, f"{fg(FG_HOST)}{BOLD}{ICON_HOST} {host}"))
 
     model = payload.get("model") or {}
-    segments.append((BG_MODEL, f"{fg(FG_MODEL)}{BOLD}{ICON_MODEL} {format_model_label(model)}"))
+    segments.append(
+        (
+            BG_MODEL,
+            f"{fg(FG_MODEL)}{BOLD}{ICON_MODEL} {format_model_label(model)}",
+        )
+    )
 
     state = str(payload.get("agent_state") or "idle")
     state_map = {
@@ -228,6 +379,11 @@ def build_statusline(payload: dict) -> str:
 
     ctx = payload.get("context_window") or {}
     segments.append((BG_CTX, build_context_text(ctx)))
+    segments.append((BG_TOKENS, build_tokens_text(ctx)))
+
+    quota_text = build_quota_text(payload)
+    if quota_text:
+        segments.append((BG_QUOTA, quota_text))
 
     now = datetime.now().strftime("%H:%M")
     segments.append((BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
