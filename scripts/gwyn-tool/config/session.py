@@ -21,6 +21,7 @@ from content.catalog import (
 )
 from content.removal import Removal
 from agents.lifecycle import Lifecycle
+from agents.statusline_settings import BUNDLED_STATUSLINES
 
 from .screen import Back, Quit, paint
 from .execution import (
@@ -41,7 +42,6 @@ WAZA_CATALOG = ("rules-waza", "Rules / Waza", "", "")
 BUNDLED_RULES = ("rules-bundled", "Rules / Gwyntoria", "", "")
 PUBLISHED_RULES = ("rules-published", "Rules / Gwyntoria", "", "")
 SCOPES = ("global", "project")
-CLAUDE_STATUSLINE = "scripts/statusline/claude-code.sh"
 
 
 def capture(operation, *args):
@@ -211,7 +211,7 @@ class Session:
             "codex": "Codex",
             "claude": "Claude Code (with statusline)",
             "pi": "Pi (with three packages)",
-            "agy": AGENTS["agy"],
+            "agy": "Antigravity CLI (with statusline)",
         }
         while True:
             agents = self.select_agents("Agent / Install", labels, selected)
@@ -238,9 +238,15 @@ class Session:
             return
 
     def apply_agent_install(self, agents):
-        statusline = self.root / CLAUDE_STATUSLINE
-        if "claude" in agents and not statusline.is_file():
-            raise ValueError(f"Invalid resource: {statusline}")
+        statuslines = {}
+        for agent in agents:
+            spec = BUNDLED_STATUSLINES.get(agent)
+            if spec is None:
+                continue
+            source = self.root / spec.source
+            if not source.is_file():
+                raise ValueError(f"Invalid resource: {source}")
+            statuslines[agent] = source
         if set(agents) & {"codex", "claude", "agy"}:
             require("curl")
         environment = None
@@ -251,7 +257,7 @@ class Session:
         def install(execution):
             for agent in agents:
                 execution.install_agent(
-                    agent, self.home, statusline, environment
+                    agent, self.home, statuslines.get(agent), environment
                 )
 
         self.perform("Agent / Install results", install)
@@ -260,13 +266,14 @@ class Session:
         selected = self.select_agents(f"Agent / {action}", AGENTS, set())
         if not selected:
             return
-        source = self.root / CLAUDE_STATUSLINE
 
         def apply(execution):
             for agent in selected:
+                spec = BUNDLED_STATUSLINES.get(agent)
+                source = self.root / spec.source if spec is not None else None
                 statusline = (
                     str(source)
-                    if agent == "claude" and source.is_file()
+                    if source is not None and source.is_file()
                     else ""
                 )
 

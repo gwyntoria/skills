@@ -1,10 +1,40 @@
-"""Update the bundled Claude statusline command in settings.json."""
+"""Bundled statusline definitions and settings.json updates."""
 
 import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from dataclasses import dataclass
 
 from .user_paths import reject_json_constant
+
+
+@dataclass(frozen=True)
+class StatuslineSpec:
+    label: str
+    source: str
+    directory: str
+    filename: str
+    command: str
+    cache: str | None = None
+
+
+BUNDLED_STATUSLINES = {
+    "claude": StatuslineSpec(
+        label="Claude statusline",
+        source="scripts/statusline/claude-code.sh",
+        directory=".claude",
+        filename="statusline.sh",
+        command="~/.claude/statusline.sh",
+        cache=".cache/waza-statusline/highwater.json",
+    ),
+    "agy": StatuslineSpec(
+        label="Antigravity statusline",
+        source="scripts/statusline/antigravity.py",
+        directory=".gemini/antigravity-cli",
+        filename="statusline.py",
+        command="~/.gemini/antigravity-cli/statusline.py",
+    ),
+}
 
 
 def install_setting(path, command):

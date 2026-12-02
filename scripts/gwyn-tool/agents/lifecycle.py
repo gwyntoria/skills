@@ -23,6 +23,7 @@ from .user_paths import (
     checked_command,
     show_removed_path,
 )
+from .statusline_settings import BUNDLED_STATUSLINES
 
 
 NPM_PACKAGES = {
@@ -603,14 +604,18 @@ class Lifecycle:
             return expected.read() == installed.read()
 
     def statusline(self):
-        script = join(self.home, ".claude/statusline.sh")
-        settings_path = join(self.home, ".claude/settings.json")
-        cache = join(self.home, ".cache/waza-statusline/highwater.json")
-        self.add(
-            self.required if self.uninstall else self.optional,
-            cache,
-            "Reset statusline usage high-water mark",
-        )
+        spec = BUNDLED_STATUSLINES.get(self.agent)
+        if spec is None:
+            return
+        script = join(self.home, spec.directory, spec.filename)
+        settings_path = join(self.home, spec.directory, "settings.json")
+        if spec.cache:
+            cache = join(self.home, spec.cache)
+            self.add(
+                self.required if self.uninstall else self.optional,
+                cache,
+                "Reset statusline usage high-water mark",
+            )
         if (
             self.covered_by_directory(script)
             or not self.user.safe(script)
@@ -623,13 +628,14 @@ class Lifecycle:
                     f"Statusline ownership could not be verified {show(script)}"
                 )
             return
-        item = self.user.removal(script, "Remove bundled Claude statusline")
+        self.statusline_removal(spec, script, settings_path)
+
+    def statusline_removal(self, spec, script, settings_path):
+        item = self.user.removal(script, f"Remove bundled {spec.label}")
         if item is None:
             return
-        steps = [item]
-        setting = self.statusline_setting(settings_path, script)
-        if setting is not None:
-            steps.insert(0, setting)
+        setting = self.statusline_setting(settings_path, spec.command, script)
+        steps = [setting, item] if setting is not None else [item]
 
         def check():
             for step in steps:
@@ -643,13 +649,13 @@ class Lifecycle:
             Step("; ".join(step.description for step in steps), check, apply)
         )
 
-    def statusline_setting(self, settings_path, script):
+    def statusline_setting(self, settings_path, command, script):
         settings = self.user.json(settings_path)
         configured = settings.get("statusLine")
         if not (
             isinstance(configured, dict)
-            and configured.get("type") == "command"
-            and configured.get("command") in ("~/.claude/statusline.sh", script)
+            and configured.get("type") in (None, "command")
+            and configured.get("command") in (command, script)
         ):
             return None
         before = identity(settings_path)
@@ -659,7 +665,7 @@ class Lifecycle:
                 not self.user.safe(settings_path)
                 or identity(settings_path) != before
             ):
-                raise ValueError("Claude settings changed")
+                raise ValueError("Agent settings changed")
 
         def apply_setting():
             check_setting()
@@ -1102,6 +1108,8 @@ class Lifecycle:
             self.pi_session_cleanup()
         if self.agent == "agy":
             self.agy_session_cleanup()
+            if not self.uninstall:
+                self.statusline()
         if self.agent == "claude":
             if not self.uninstall:
                 self.claude_old_versions()

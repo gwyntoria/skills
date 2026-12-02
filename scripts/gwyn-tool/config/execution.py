@@ -10,14 +10,15 @@ from pathlib import Path
 
 from content.paths import SKILL_DIRECTORIES, display, safe_root
 from agents.list_installed import AGENTS, executable_entries
-from agents.statusline_settings import install_setting
+from agents.statusline_settings import BUNDLED_STATUSLINES, install_setting
 
 from .screen import Back, paint, stream_command
 
 
 BUNDLES = {
-    "claude": ("Claude statusline",),
+    "claude": (BUNDLED_STATUSLINES["claude"].label,),
     "pi": ("npm:pi-web-access", "npm:pi-subagents", "npm:pi-powerline-footer"),
+    "agy": (BUNDLED_STATUSLINES["agy"].label,),
 }
 INSTALLERS = {
     "codex": ("https://chatgpt.com/codex/install.sh", "sh"),
@@ -127,10 +128,9 @@ class Execution:
     def install_agent(self, agent, home, statusline, environment):
         label = cli_label(agent)
         if self.item(label, self.install_cli, agent, home, environment):
-            if agent == "claude":
-                self.item(
-                    "Claude statusline", self.statusline, home, statusline
-                )
+            spec = BUNDLED_STATUSLINES.get(agent)
+            if spec is not None:
+                self.item(spec.label, self.statusline, spec, home, statusline)
             elif agent == "pi":
                 for package in BUNDLES[agent]:
                     self.item(
@@ -224,14 +224,14 @@ class Execution:
         self.report(f"Linked: {display(destination)} -> {display(source)}")
         return True
 
-    def statusline(self, home, source):
+    def statusline(self, spec, home, source):
         safe_root(str(home), "HOME")
-        directory = home / ".claude"
+        directory = home / spec.directory
         directory.mkdir(parents=True, exist_ok=True)
-        script = directory / "statusline.sh"
+        script = directory / spec.filename
         target = directory / "settings.json"
         self.command(["install", "-m", "0755", str(source), str(script)])
-        install_setting(target, "~/.claude/statusline.sh")
+        install_setting(target, spec.command)
         self.report(f"Statusline: {script}; settings: {target}")
 
     def optional(self, action, agent, items, selected):
