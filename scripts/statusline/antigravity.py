@@ -29,6 +29,10 @@ ICON_CTX = "\uf080"
 ICON_IDLE = "\uf00c"
 ICON_WORK = "\uf085"
 ICON_TOOL = "\uf0ad"
+ICON_REVIEW = "\uf06e"
+ICON_AUTH = "\uf084"
+ICON_ERROR = "\uf06a"
+ICON_CONFIRM = "\uf059"
 ICON_OTHER = "\uf110"
 ICON_MODE_DEFAULT = "\uf132"
 ICON_MODE_ACCEPT = "\uf044"
@@ -48,10 +52,14 @@ FG_TIME = (166, 173, 200)
 
 BG_MODEL = (203, 166, 247)  # Mauve
 FG_MODEL = (24, 24, 37)
-BG_STATE_IDLE = (166, 227, 161)
-BG_STATE_WORK = (249, 226, 175)
-BG_STATE_TOOL = (250, 179, 135)
-BG_STATE_OTHER = (180, 190, 254)
+BG_STATE_IDLE = (166, 227, 161)  # Green
+BG_STATE_WORK = (249, 226, 175)  # Yellow
+BG_STATE_TOOL = (250, 179, 135)  # Peach
+BG_STATE_REVIEW = (137, 220, 235)  # Sky
+BG_STATE_AUTH = (116, 199, 236)  # Sapphire
+BG_STATE_ERROR = (243, 139, 168)  # Red
+BG_STATE_CONFIRM = (235, 160, 172)  # Maroon
+BG_STATE_OTHER = (180, 190, 254)  # Lavender
 FG_STATE = (24, 24, 37)
 BG_CTX = (49, 50, 68)
 FG_CTX = (205, 214, 244)
@@ -435,6 +443,52 @@ def build_quota_text(payload: dict) -> str | None:
     return f" {fg(FG_MUTED)}· ".join(parts)
 
 
+def build_state_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
+    raw_state = payload.get("agent_state")
+    state = (
+        raw_state.strip()
+        if isinstance(raw_state, str) and raw_state.strip()
+        else "idle"
+    )
+    if payload.get("tool_confirmation_pending") is True:
+        state_bg, state_icon, label = BG_STATE_CONFIRM, ICON_CONFIRM, "confirm"
+    else:
+        state_map = {
+            "idle": (BG_STATE_IDLE, ICON_IDLE, "idle"),
+            "working": (BG_STATE_WORK, ICON_WORK, "work"),
+            "thinking": (BG_STATE_WORK, ICON_WORK, "think"),
+            "tool_use": (BG_STATE_TOOL, ICON_TOOL, "tool"),
+            "reviewing": (BG_STATE_REVIEW, ICON_REVIEW, "review"),
+            "authenticating": (BG_STATE_AUTH, ICON_AUTH, "auth"),
+            "initializing": (BG_STATE_OTHER, ICON_OTHER, "init"),
+            "error": (BG_STATE_ERROR, ICON_ERROR, "err"),
+        }
+        state_bg, state_icon, label = state_map.get(
+            state.lower(), (BG_STATE_OTHER, ICON_OTHER, state)
+        )
+
+    extras: list[str] = []
+    subagents = payload.get("subagents")
+    if isinstance(subagents, list):
+        running_subagents = sum(
+            1
+            for item in subagents
+            if isinstance(item, dict)
+            and str(item.get("status") or "").strip().lower() == "running"
+        )
+        if running_subagents > 0:
+            extras.append(f"{running_subagents} sub")
+
+    task_count = to_non_negative_int(payload.get("task_count"))
+    if task_count > 0:
+        extras.append(f"{task_count} bg")
+
+    text = f"{state_icon} {label}"
+    if extras:
+        text += " · " + " · ".join(extras)
+    return state_bg, f"{fg(FG_STATE)}{BOLD}{text}"
+
+
 def build_mode_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
     raw_mode = payload.get("cycle_mode")
     mode = (
@@ -486,15 +540,7 @@ def build_statusline(payload: dict) -> str:
         )
     )
 
-    state = str(payload.get("agent_state") or "idle")
-    state_map = {
-        "idle": (BG_STATE_IDLE, ICON_IDLE),
-        "working": (BG_STATE_WORK, ICON_WORK),
-        "thinking": (BG_STATE_WORK, ICON_WORK),
-        "tool_use": (BG_STATE_TOOL, ICON_TOOL),
-    }
-    state_bg, state_icon = state_map.get(state, (BG_STATE_OTHER, ICON_OTHER))
-    segments.append((state_bg, f"{fg(FG_STATE)}{BOLD}{state_icon} {state}"))
+    segments.append(build_state_segment(payload))
 
     workspace = payload.get("workspace") or {}
     cwd = workspace.get("current_dir") or payload.get("cwd") or ""
