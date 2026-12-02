@@ -8,6 +8,7 @@ import json
 import math
 import socket
 import subprocess
+import unicodedata
 from datetime import datetime
 
 
@@ -72,6 +73,8 @@ CTX_RED = (243, 139, 168)
 
 RATE_WARN_PCT = 70
 RATE_ALERT_PCT = 90
+WIDTH_MARGIN = 2
+ANSI_RE = re.compile(r"\033\[[0-9;]*m")
 
 
 def fg(rgb: tuple[int, int, int]) -> str:
@@ -80,6 +83,94 @@ def fg(rgb: tuple[int, int, int]) -> str:
 
 def bg(rgb: tuple[int, int, int]) -> str:
     return f"\033[48;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+
+
+def display_width(text: str) -> int:
+    plain = ANSI_RE.sub("", text)
+    width = 0
+    for ch in plain:
+        if unicodedata.combining(ch):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def _positive_int(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value > 0:
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = int(value.strip())
+        except ValueError:
+            return None
+        return parsed if parsed > 0 else None
+    return None
+
+
+def _tty_columns() -> int | None:
+    for stream in (sys.stderr, sys.stdout, sys.stdin):
+        try:
+            cols = os.get_terminal_size(stream.fileno()).columns
+        except (AttributeError, OSError, ValueError):
+            continue
+        if cols > 0:
+            return cols
+
+    try:
+        tty_fd = os.open("/dev/tty", os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        cols = os.get_terminal_size(tty_fd).columns
+    except OSError:
+        return None
+    finally:
+        os.close(tty_fd)
+    return cols if cols > 0 else None
+
+
+def get_terminal_width(payload: dict) -> int | None:
+    for key in ("width", "terminal_width", "columns"):
+        width = _positive_int(payload.get(key))
+        if width is not None:
+            return max(1, width - WIDTH_MARGIN)
+
+    env_cols = _positive_int(os.environ.get("COLUMNS"))
+    if env_cols is not None:
+        return max(1, env_cols - WIDTH_MARGIN)
+
+    cols = _tty_columns()
+    return max(1, cols - WIDTH_MARGIN) if cols is not None else None
+
+
+def wrap_segments(
+    segments: list[tuple[tuple[int, int, int], str]], max_width: int | None
+) -> list[list[tuple[tuple[int, int, int], str]]]:
+    if not segments:
+        return []
+    if max_width is None:
+        return [segments]
+
+    lines: list[list[tuple[tuple[int, int, int], str]]] = []
+    current: list[tuple[tuple[int, int, int], str]] = []
+    current_width = 2
+
+    for segment in segments:
+        seg_width = display_width(segment[1]) + 2
+        added = seg_width if not current else seg_width + 1
+        if current and current_width + added > max_width:
+            lines.append(current)
+            current = [segment]
+            current_width = 2 + seg_width
+        else:
+            current.append(segment)
+            current_width += added
+
+    if current:
+        lines.append(current)
+    return lines
 
 
 def render_powerline(segments: list[tuple[tuple[int, int, int], str]]) -> str:
@@ -426,7 +517,10 @@ def build_statusline(payload: dict) -> str:
     now = datetime.now().strftime("%H:%M")
     segments.append((BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
 
-    return render_powerline(segments)
+    max_width = get_terminal_width(payload)
+    return "\n".join(
+        render_powerline(line) for line in wrap_segments(segments, max_width)
+    )
 
 
 def main() -> int:
