@@ -29,6 +29,11 @@ ICON_IDLE = "\uf00c"
 ICON_WORK = "\uf085"
 ICON_TOOL = "\uf0ad"
 ICON_OTHER = "\uf110"
+ICON_MODE_DEFAULT = "\uf132"
+ICON_MODE_ACCEPT = "\uf044"
+ICON_MODE_AUTO = "\uf135"
+ICON_MODE_PLAN = "\uf279"
+ICON_MODE_OTHER = "\uf013"
 
 # Catppuccin Mocha-inspired 24-bit palette
 BG_HOST = (137, 180, 250)  # Blue
@@ -53,6 +58,13 @@ BG_TOKENS = (69, 71, 90)
 FG_TOKENS_NUM = (137, 220, 235)
 FG_MUTED = (166, 173, 200)
 BG_QUOTA = (49, 50, 68)
+BG_MODE_DEFAULT = (88, 91, 112)  # Surface2
+FG_MODE_DEFAULT = (205, 214, 244)
+BG_MODE_ACCEPT = (148, 226, 213)  # Teal
+BG_MODE_AUTO = (250, 179, 135)  # Peach
+BG_MODE_PLAN = (116, 199, 236)  # Sapphire
+BG_MODE_OTHER = (180, 190, 254)  # Lavender
+FG_MODE_ACCENT = (24, 24, 37)
 
 CTX_GREEN = (166, 227, 161)
 CTX_YELLOW = (249, 226, 175)
@@ -332,6 +344,30 @@ def build_quota_text(payload: dict) -> str | None:
     return f" {fg(FG_MUTED)}· ".join(parts)
 
 
+def build_mode_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
+    raw_mode = payload.get("cycle_mode")
+    mode = (
+        raw_mode.strip()
+        if isinstance(raw_mode, str) and raw_mode.strip()
+        else "default"
+    )
+    mode_map = {
+        "default": (BG_MODE_DEFAULT, FG_MODE_DEFAULT, ICON_MODE_DEFAULT, ""),
+        "accept-edits": (
+            BG_MODE_ACCEPT,
+            FG_MODE_ACCENT,
+            ICON_MODE_ACCEPT,
+            BOLD,
+        ),
+        "auto": (BG_MODE_AUTO, FG_MODE_ACCENT, ICON_MODE_AUTO, BOLD),
+        "plan": (BG_MODE_PLAN, FG_MODE_ACCENT, ICON_MODE_PLAN, BOLD),
+    }
+    mode_bg, mode_fg, mode_icon, weight = mode_map.get(
+        mode.lower(), (BG_MODE_OTHER, FG_MODE_ACCENT, ICON_MODE_OTHER, BOLD)
+    )
+    return mode_bg, f"{fg(mode_fg)}{weight}{mode_icon} {mode}"
+
+
 def format_model_label(model: dict) -> str:
     model_name = str(model.get("display_name") or model.get("id") or "unknown")
     effort = str(model.get("effort") or "").strip()
@@ -384,6 +420,8 @@ def build_statusline(payload: dict) -> str:
     quota_text = build_quota_text(payload)
     if quota_text:
         segments.append((BG_QUOTA, quota_text))
+
+    segments.append(build_mode_segment(payload))
 
     now = datetime.now().strftime("%H:%M")
     segments.append((BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
