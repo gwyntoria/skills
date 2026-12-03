@@ -33,7 +33,7 @@ AGENTS = {
     "codex": "Codex",
     "claude": "Claude",
     "pi": "Pi",
-    "agy": "Antigravity CLI",
+    "agy": "Antigravity",
     "project": "Project",
 }
 
@@ -365,7 +365,7 @@ class Removal:
             if agent == "agy":
                 print(
                     yellow(
-                        f"Retain Antigravity CLI skills directory link: {display(folder)}"
+                        f"Retain Antigravity skills directory link: {display(folder)}"
                     ),
                     file=sys.stderr,
                 )

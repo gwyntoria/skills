@@ -62,7 +62,7 @@ Agent 命令入口沿软链接解析后的最终文件。启动脚本本身也�
 由技能来源或规则来源提供的候选条目，可用于选择安装项。远程可安装目录按类别查看。
 
 **Agent 清理 (Agent cleanup)**：
-移除可重建的本地文件或用户选中的附带组件，保留 Agent CLI 和凭据。Codex 和 Pi 的已归档和未归档会话可分别清理，Claude Code 和 Antigravity CLI 提供本地会话清理。会话默认保留。
+移除可重建的本地文件或用户选中的附带组件，保留 Agent CLI 和凭据。Codex 和 Pi 的已归档和未归档会话可分别清理，Antigravity 的 CLI 和桌面软件本地会话可分别清理，Claude Code 提供本地会话清理。会话默认保留。
 
 **Agent 独占数据 (Agent-exclusive data)**：
 归属于单个 Agent 安装并由该安装独自使用的配置、凭据和历史。

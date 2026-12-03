@@ -201,11 +201,11 @@ def print_skills(print_group, root, scope, selected, agy):
     )
     bundled = {}
     if scope == "global":
-        locations += (("Antigravity CLI", root / SKILL_DIRECTORIES["agy"]),)
+        locations += (("Antigravity", root / SKILL_DIRECTORIES["agy"]),)
         selected += (agy,)
         bundled = {
             "Claude": claude_skills,
-            "Antigravity CLI": antigravity_skills,
+            "Antigravity": antigravity_skills,
         }
     records = skill_records(root, scope)
     shared_target = Path(os.path.realpath(shared))
@@ -216,7 +216,7 @@ def print_skills(print_group, root, scope, selected, agy):
                 if title in bundled
                 else []
             )
-            if title == "Antigravity CLI" and path.is_symlink():
+            if title == "Antigravity" and path.is_symlink():
                 name = (
                     "Shared skills directory link"
                     if Path(os.path.realpath(path)) == shared_target
@@ -263,7 +263,7 @@ def print_rules(print_group, root, scope, codex, claude, pi, pi_path, agy):
             print_group("Rules · Pi", rule_files(Path(pi_path)))
         if agy == "1":
             print_group(
-                "Rules · Antigravity CLI",
+                "Rules · Antigravity",
                 shared_rules(root / ANTIGRAVITY_RULES),
             )
 

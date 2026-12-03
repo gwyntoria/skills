@@ -10,7 +10,7 @@ AGENTS = {
     "codex": "Codex",
     "claude": "Claude Code",
     "pi": "Pi",
-    "agy": "Antigravity CLI",
+    "agy": "Antigravity",
 }
 
 

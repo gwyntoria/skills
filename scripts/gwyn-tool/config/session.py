@@ -291,7 +291,7 @@ class Session:
             "codex": "Codex",
             "claude": "Claude Code (with statusline)",
             "pi": "Pi (with three packages)",
-            "agy": "Antigravity CLI (with statusline)",
+            "agy": "Antigravity (with statusline)",
         }
         while True:
             agents = self.select_agents("Agent / Install", labels, selected)
@@ -656,7 +656,7 @@ class SkillInstall(Installation):
             self.link_antigravity = False
             return False
         self.link_antigravity = self.screen.confirm(
-            "Skill / Link to Antigravity CLI",
+            "Skill / Link to Antigravity",
             [
                 f"Create individual links in {self.session.home / SKILL_DIRECTORIES['agy']}"
             ],
@@ -700,7 +700,7 @@ class SkillInstall(Installation):
                     directory = installed_skill_name(name)
                     link = home / SKILL_DIRECTORIES["agy"] / directory
                     target = home / SKILL_DIRECTORIES["codex"] / directory
-                    lines.append(f"  Antigravity CLI link: {link} -> {target}")
+                    lines.append(f"  Antigravity link: {link} -> {target}")
         if self.screen.confirm(
             "Execution plan / Skill install",
             lines,
@@ -831,7 +831,7 @@ class SkillInstall(Installation):
         if "claude-code" in self.agents:
             labels.append("Claude Code")
         if self.link_antigravity:
-            labels.append("Antigravity CLI")
+            labels.append("Antigravity")
         return tuple(labels)
 
     def repo_result(self, repository, names, outcome, link_outcomes):

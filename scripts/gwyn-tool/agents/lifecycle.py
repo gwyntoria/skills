@@ -1060,13 +1060,12 @@ class Lifecycle:
                 self.custom_pi_sessions(path, archived)
         self.add_session_cleanup("Delete archived Pi sessions", archived)
 
-    def agy_session_cleanup(self):
-        steps = []
-        root = join(self.configured, "conversations")
-        for name in self.session_entries(root):
+    def agy_conversation_steps(self, base, steps):
+        conversations = join(base, "conversations")
+        for name in self.session_entries(conversations):
             if not re.fullmatch(SESSION_UUID + r"\.(?:db|pb)", name):
                 continue
-            path = join(root, name)
+            path = join(conversations, name)
             if not is_file(info(path)):
                 continue
             step = self.user.removal(path, "Delete conversation")
@@ -1078,7 +1077,28 @@ class Lifecycle:
                     sidecar = path + suffix
                     if is_file(info(sidecar)):
                         self.add(steps, sidecar, "Delete SQLite sidecar")
-        self.add_session_cleanup("Delete local Antigravity CLI sessions", steps)
+
+    def agy_brain_steps(self, base, steps):
+        brain = join(base, "brain")
+        for name in self.session_entries(brain):
+            if not re.fullmatch(SESSION_UUID, name):
+                continue
+            path = join(brain, name)
+            if is_dir(info(path)):
+                self.add(steps, path, "Delete session data", recursive=True)
+
+    def agy_session_cleanup(self):
+        for base, label in (
+            (self.configured, "Delete local Antigravity CLI sessions"),
+            (
+                join(self.home, self.profile["desktop"]),
+                "Delete local Antigravity desktop sessions",
+            ),
+        ):
+            steps = []
+            self.agy_conversation_steps(base, steps)
+            self.agy_brain_steps(base, steps)
+            self.add_session_cleanup(label, steps)
 
     def codex_session_cleanup(self):
         for directory, label in (

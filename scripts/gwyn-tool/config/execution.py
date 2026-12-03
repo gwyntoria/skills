@@ -72,7 +72,7 @@ def command_paths(agent):
 
 
 def cli_label(agent):
-    return AGENTS[agent] if agent == "agy" else f"{AGENTS[agent]} CLI"
+    return f"{AGENTS[agent]} CLI"
 
 
 def installed_skill_name(name):
@@ -223,10 +223,8 @@ class Execution:
             )
         except OSError as error:
             self.failed += 1
-            self.report(
-                paint("1;31", f"FAIL Antigravity CLI skill links: {error}")
-            )
-            reason = f"Antigravity CLI link failed: {error}"
+            self.report(paint("1;31", f"FAIL Antigravity skill links: {error}"))
+            reason = f"Antigravity link failed: {error}"
             return {name: ("failed", reason) for name in names}, ""
         outcomes = {}
         try:
@@ -243,12 +241,12 @@ class Execution:
                 elif self.last_error is not None:
                     outcomes[name] = (
                         "failed",
-                        f"Antigravity CLI link failed: {self.last_error}",
+                        f"Antigravity link failed: {self.last_error}",
                     )
                 else:
                     outcomes[name] = (
                         "skipped",
-                        "Antigravity CLI link skipped: already exists",
+                        "Antigravity link skipped: already exists",
                     )
         finally:
             os.close(directory_fd)
