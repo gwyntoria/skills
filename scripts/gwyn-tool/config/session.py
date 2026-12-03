@@ -98,11 +98,12 @@ def skill_spec(source):
 
 
 class Session:
-    def __init__(self, screen, root, mode, archive_url, work):
+    def __init__(self, screen, root, mode, archive_url, work, *, version=None):
         self.screen = screen
         self.root = root
         self.mode = mode
         self.work = work
+        self.version = version
         self.home = Path(os.environ.get("HOME") or "/")
         self.project = Path.cwd().resolve()
         self.catalogs = Catalogs(root, mode, archive_url, work)
@@ -116,7 +117,7 @@ class Session:
         )
         while True:
             try:
-                index = self.screen.home()
+                index = self.screen.home(self.version)
                 if index == 3:
                     break
                 actions[index]()

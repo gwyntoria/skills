@@ -4,10 +4,15 @@ SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 PROGRAM_NAME="${SCRIPT_SOURCE:-gwyn-tool.sh}"
 PROGRAM_NAME="${PROGRAM_NAME##*/}"
 ACTION="upgrade"
+# Stamped during install_self; inspected from the installed script on update.
+# shellcheck disable=SC2034
+LAUNCHER_VERSION=""
 SCRIPT_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh
+VERSION_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool/version.yaml
 SOURCE_ARCHIVE_URL=https://codeload.github.com/gwyntoria/skills/tar.gz/refs/heads/main
 SOURCE_TEMP=""
 INSTALL_TEMP=""
+STAMP_TEMP=""
 
 display_path() {
     local argument="$1" home_prefix="${HOME%/}"
@@ -115,8 +120,94 @@ load_remote_source() {
     fi
 }
 
+parse_yaml_version() {
+    local section="$1" line current="" key value
+    local major="" minor="" patch=""
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        line="${line%%#*}"
+        if [[ "$line" =~ ^[[:space:]]*$ ]]; then
+            continue
+        fi
+        if [[ "$line" =~ ^([A-Za-z0-9_-]+)[[:space:]]*:[[:space:]]*$ ]]; then
+            current="${BASH_REMATCH[1]}"
+            continue
+        fi
+        if [[ ! "$line" =~ ^[[:space:]] ]]; then
+            current=""
+            continue
+        fi
+        if [ "$current" = "$section" ] &&
+            [[ "$line" =~ ^[[:space:]]+(major|minor|patch)[[:space:]]*:(.*)$ ]]; then
+            key="${BASH_REMATCH[1]}"
+            value="${BASH_REMATCH[2]}"
+            value="${value#"${value%%[![:space:]]*}"}"
+            value="${value%"${value##*[![:space:]]}"}"
+            if [[ ! "$value" =~ ^[0-9]+$ ]]; then
+                return 1
+            fi
+            case "$key" in
+            major) major="$((10#$value))" ;;
+            minor) minor="$((10#$value))" ;;
+            patch) patch="$((10#$value))" ;;
+            esac
+        fi
+    done
+    if [ -z "$major" ] || [ -z "$minor" ] || [ -z "$patch" ]; then
+        return 1
+    fi
+    printf '%s.%s.%s\n' "$major" "$minor" "$patch"
+}
+
+read_installed_launcher_version() {
+    local file="$1" line
+    [ -f "$file" ] && [ -r "$file" ] || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        if [[ "$line" =~ ^LAUNCHER_VERSION=\"([0-9]+\.[0-9]+\.[0-9]+)\"$ ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            return 0
+        fi
+    done <"$file"
+    return 1
+}
+
+compare_versions() {
+    local -a left right
+    local i l r
+    IFS='.' read -r -a left <<<"$1"
+    IFS='.' read -r -a right <<<"$2"
+    for i in 0 1 2; do
+        l=$((10#${left[$i]}))
+        r=$((10#${right[$i]}))
+        if [ "$l" -lt "$r" ]; then
+            printf '%s\n' -1
+            return 0
+        fi
+        if [ "$l" -gt "$r" ]; then
+            printf '%s\n' 1
+            return 0
+        fi
+    done
+    printf '%s\n' 0
+}
+
+stamp_launcher_version() {
+    local file="$1" version="$2" output="$3" line replaced=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$line" = 'LAUNCHER_VERSION=""' ] && [ "$replaced" -eq 0 ]; then
+            printf 'LAUNCHER_VERSION="%s"\n' "$version"
+            replaced=1
+        else
+            printf '%s\n' "$line"
+        fi
+    done <"$file" >"$output" || return 1
+    [ "$replaced" -eq 1 ]
+}
+
 install_self() {
     local command install_dir install_path first_line resolved resolved_real install_real
+    local version_yaml remote_version local_version cmp
     if [ -z "${HOME:-}" ] || [[ "$HOME" != /* ]]; then
         printf 'Error: HOME must be an absolute path.\n' >&2
         return 1
@@ -135,14 +226,44 @@ install_self() {
         return 1
     fi
 
+    printf 'Checking gwyn-tool version...\n' >&2
+    version_yaml="$(curl -fLsS "$VERSION_RAW_URL")" || return 1
+    if ! remote_version="$(parse_yaml_version launcher <<<"$version_yaml")"; then
+        printf 'Error: failed to read launcher version from %s\n' "$VERSION_RAW_URL" >&2
+        return 1
+    fi
+
+    local_version=""
+    if local_version="$(read_installed_launcher_version "$install_path")"; then
+        cmp="$(compare_versions "$local_version" "$remote_version")"
+        if [ "$cmp" -eq 0 ]; then
+            printf 'gwyn-tool is already up to date (v%s).\n' "$local_version"
+            return 0
+        fi
+        if [ "$cmp" -gt 0 ]; then
+            printf 'gwyn-tool is already at a newer version (local v%s, remote v%s); skipping update.\n' \
+                "$local_version" "$remote_version"
+            return 0
+        fi
+        printf 'Updating gwyn-tool from v%s to v%s...\n' "$local_version" "$remote_version" >&2
+    elif [ -f "$install_path" ]; then
+        printf 'Updating gwyn-tool to v%s...\n' "$remote_version" >&2
+    else
+        printf 'Installing gwyn-tool v%s...\n' "$remote_version" >&2
+    fi
+
     mkdir -p -- "$install_dir" || return 1
     INSTALL_TEMP="$(mktemp "$install_dir/.gwyn-tool.XXXXXX")" || return 1
-    trap 'rm -f -- "$INSTALL_TEMP"' EXIT
+    STAMP_TEMP="$(mktemp "$install_dir/.gwyn-tool.XXXXXX")" || {
+        rm -f -- "$INSTALL_TEMP"
+        INSTALL_TEMP=""
+        return 1
+    }
+    trap 'rm -f -- "$INSTALL_TEMP" "$STAMP_TEMP"' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 
-    printf 'Fetching gwyn-tool from GitHub main...\n' >&2
     curl -fLsS "$SCRIPT_RAW_URL" -o "$INSTALL_TEMP" || return 1
 
     IFS= read -r first_line <"$INSTALL_TEMP" || first_line=""
@@ -150,17 +271,23 @@ install_self() {
         printf 'Error: downloaded file is not a valid gwyn-tool script.\n' >&2
         return 1
     fi
-    if ! bash -n "$INSTALL_TEMP"; then
+    if ! stamp_launcher_version "$INSTALL_TEMP" "$remote_version" "$STAMP_TEMP"; then
+        printf 'Error: downloaded gwyn-tool script is missing version placeholder.\n' >&2
+        return 1
+    fi
+    if ! bash -n "$STAMP_TEMP"; then
         printf 'Error: downloaded gwyn-tool script failed syntax check.\n' >&2
         return 1
     fi
 
-    chmod 0755 "$INSTALL_TEMP" || return 1
-    mv -f -- "$INSTALL_TEMP" "$install_path" || return 1
+    chmod 0755 "$STAMP_TEMP" || return 1
+    mv -f -- "$STAMP_TEMP" "$install_path" || return 1
+    rm -f -- "$INSTALL_TEMP"
     INSTALL_TEMP=""
+    STAMP_TEMP=""
     trap - EXIT
 
-    printf 'Installed gwyn-tool to %s\n' "$(display_path "$install_path")"
+    printf 'Installed gwyn-tool v%s to %s\n' "$remote_version" "$(display_path "$install_path")"
 
     hash -r 2>/dev/null || true
     resolved="$(command -v gwyn-tool 2>/dev/null || true)"
