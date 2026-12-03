@@ -115,7 +115,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 ## Rules
 
-文件检查和代码注释规则由 [`final-check`](skills/work/final-check/SKILL.md) 提供。[`scripts/gwyn-tool.sh`](scripts/gwyn-tool.sh) 的 `config` 菜单可以安装和卸载 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
+文件检查和代码注释规则由 [`final-check`](skills/work/final-check/SKILL.md) 提供。[`scripts/gwyn-tool.sh`](scripts/gwyn-tool.sh) 的 `agent` 菜单可以安装和卸载 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
 
 ## Scripts
 
@@ -124,13 +124,13 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | 脚本 | 运行环境 | 说明 |
 | --- | --- | --- |
 | [`setup-ubuntu.sh`](scripts/setup-ubuntu.sh) | Ubuntu（原生 / WSL） | 通过 TUI 选择基础包、开发环境与 AI 工具，选择 Fish/Zsh/Bash（默认 Fish）、准备启动配置并切换默认 shell |
-| [`gwyn-tool.sh`](scripts/gwyn-tool.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `-c` 或 `config` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
+| [`gwyn-tool.sh`](scripts/gwyn-tool.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `agent` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
 | [`claude-code.sh`](scripts/statusline/claude-code.sh) | Claude Code | 状态栏脚本 |
 | [`antigravity.py`](scripts/statusline/antigravity.py) | Antigravity CLI (`agy`) | Powerline 风格状态栏脚本（Catppuccin Mocha 配色，需 Nerd Font）。 |
 
 ### gwyn-tool
 
-`gwyn-tool` 主要用于管理我个人常用的一些 skills、rules、agents。执行 `bash scripts/gwyn-tool.sh config` 或者 `python3 scripts/gwyn-tool/main.py` 进入 TUI。
+`gwyn-tool` 主要用于管理我个人常用的一些 skills、rules、agents。执行 `bash scripts/gwyn-tool.sh agent` 或者 `python3 scripts/gwyn-tool/main.py` 进入 TUI。
 
 亦可使用如下命令将脚本安装到本地：
 
@@ -149,7 +149,7 @@ curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/sc
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh | bash -s -- config
+curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh | bash -s -- agent
 ```
 
 ## License

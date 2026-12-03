@@ -25,14 +25,14 @@ display_path() {
 }
 
 usage() {
-    printf 'Usage: %s [upgrade | install | update | -c | config | -h | help]\n' "$PROGRAM_NAME"
+    printf 'Usage: %s [upgrade | install | update | agent | help]\n' "$PROGRAM_NAME"
     printf '\n'
     printf 'Arguments:\n'
-    printf '  upgrade         Update Skills, Agents, Homebrew and npm global packages (default)\n'
-    printf '  install         Download the latest gwyn-tool script from GitHub main and install it to ~/.local/bin/gwyn-tool\n'
-    printf '  update          Alias for install\n'
-    printf '  -c, config      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
-    printf '  -h, help        Show this help message\n'
+    printf '  upgrade   Update Skills, Agents, Homebrew and npm global packages (default)\n'
+    printf '  install   Download the latest gwyn-tool script from GitHub main and install it to ~/.local/bin/gwyn-tool\n'
+    printf '  update    Alias for install\n'
+    printf '  agent     Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
+    printf '  help      Show this help message\n'
     printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI, Homebrew and npm global packages, including supported Agent plugins and extensions.\n'
     printf 'Updates run directly from the installed script.\n'
 }
@@ -58,10 +58,10 @@ parse_args() {
     install | update)
         ACTION="install"
         ;;
-    -c | config)
-        ACTION="config"
+    agent)
+        ACTION="agent"
         ;;
-    -h | help)
+    help)
         usage
         return 1
         ;;
@@ -787,7 +787,7 @@ main() {
     fi
 
     case "$ACTION" in
-    config)
+    agent)
         if [ -z "$SCRIPT_SOURCE" ] && [ ! -t 0 ] && [ -t 1 ]; then
             # Give the menu a terminal while Bash keeps reading the launcher from its pipe.
             { exec {input_fd}</dev/tty; } 2>/dev/null || true
@@ -797,7 +797,7 @@ main() {
             return 2
         fi
         if ! command -v python3 >/dev/null 2>&1; then
-            printf 'Error: config requires Python 3.10 or later (python3).\n' >&2
+            printf 'Error: agent requires Python 3.10 or later (python3).\n' >&2
             return 2
         fi
         if [ -n "$SCRIPT_SOURCE" ]; then
