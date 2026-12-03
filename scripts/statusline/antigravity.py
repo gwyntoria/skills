@@ -39,6 +39,7 @@ ICON_MODE_ACCEPT = "\uf044"
 ICON_MODE_AUTO = "\uf135"
 ICON_MODE_PLAN = "\uf279"
 ICON_MODE_OTHER = "\uf013"
+ICON_VERSION = "\uf02b"
 
 # Catppuccin Mocha-inspired 24-bit palette
 BG_HOST = (137, 180, 250)  # Blue
@@ -74,6 +75,8 @@ BG_MODE_AUTO = (250, 179, 135)  # Peach
 BG_MODE_PLAN = (116, 199, 236)  # Sapphire
 BG_MODE_OTHER = (180, 190, 254)  # Lavender
 FG_MODE_ACCENT = (24, 24, 37)
+BG_VERSION = (49, 50, 68)  # Surface0
+FG_VERSION = (166, 173, 200)
 
 CTX_GREEN = (166, 227, 161)
 CTX_YELLOW = (249, 226, 175)
@@ -513,6 +516,17 @@ def build_mode_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
     return mode_bg, f"{fg(mode_fg)}{weight}{mode_icon} {mode}"
 
 
+def build_version_text(payload: dict) -> str | None:
+    raw = payload.get("version")
+    if not isinstance(raw, str):
+        return None
+    version = raw.strip()
+    if not version:
+        return None
+    label = version if version.startswith(("v", "V")) else f"v{version}"
+    return f"{fg(FG_VERSION)}{ICON_VERSION} {label}"
+
+
 def format_model_label(model: dict) -> str:
     model_name = str(model.get("display_name") or model.get("id") or "unknown")
     effort = str(model.get("effort") or "").strip()
@@ -559,6 +573,10 @@ def build_statusline(payload: dict) -> str:
         segments.append((BG_QUOTA, quota_text))
 
     segments.append(build_mode_segment(payload))
+
+    version_text = build_version_text(payload)
+    if version_text:
+        segments.append((BG_VERSION, version_text))
 
     now = datetime.now().strftime("%H:%M")
     segments.append((BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
