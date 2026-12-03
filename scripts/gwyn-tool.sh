@@ -3,9 +3,11 @@
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
 PROGRAM_NAME="${SCRIPT_SOURCE:-gwyn-tool.sh}"
 PROGRAM_NAME="${PROGRAM_NAME##*/}"
-OPEN_AGENT_SETUP=0
+ACTION="upgrade"
+SCRIPT_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh
 SOURCE_ARCHIVE_URL=https://codeload.github.com/gwyntoria/skills/tar.gz/refs/heads/main
 SOURCE_TEMP=""
+INSTALL_TEMP=""
 
 display_path() {
     local argument="$1" home_prefix="${HOME%/}"
@@ -18,9 +20,12 @@ display_path() {
 }
 
 usage() {
-    printf 'Usage: %s [-c | config | -h | help]\n' "$PROGRAM_NAME"
+    printf 'Usage: %s [upgrade | install | update | -c | config | -h | help]\n' "$PROGRAM_NAME"
     printf '\n'
     printf 'Arguments:\n'
+    printf '  upgrade         Update Skills, Agents, Homebrew and npm global packages (default)\n'
+    printf '  install         Download the latest gwyn-tool script from GitHub main and install it to ~/.local/bin/gwyn-tool\n'
+    printf '  update          Alias for install\n'
     printf '  -c, config      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
     printf '  -h, help        Show this help message\n'
     printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI, Homebrew and npm global packages, including supported Agent plugins and extensions.\n'
@@ -31,23 +36,36 @@ usage() {
 # 约定：0 继续执行，1 已打印 usage，2 选项错误。这里不自己 exit，
 # 退出码统一由 main 决定。
 parse_args() {
-    while [ "$#" -gt 0 ]; do
-        case "$1" in
-        -c | config)
-            OPEN_AGENT_SETUP=1
-            shift
-            ;;
-        -h | help)
-            usage
-            return 1
-            ;;
-        *)
-            printf 'Error: unknown option: %s\n\n' "$(display_path "$1")" >&2
-            usage >&2
-            return 2
-            ;;
-        esac
-    done
+    ACTION="upgrade"
+    if [ "$#" -eq 0 ]; then
+        return 0
+    fi
+    if [ "$#" -gt 1 ]; then
+        printf 'Error: unexpected extra argument: %s\n\n' "$(display_path "$2")" >&2
+        usage >&2
+        return 2
+    fi
+
+    case "$1" in
+    upgrade)
+        ACTION="upgrade"
+        ;;
+    install | update)
+        ACTION="install"
+        ;;
+    -c | config)
+        ACTION="config"
+        ;;
+    -h | help)
+        usage
+        return 1
+        ;;
+    *)
+        printf 'Error: unknown option: %s\n\n' "$(display_path "$1")" >&2
+        usage >&2
+        return 2
+        ;;
+    esac
 
     return 0
 }
@@ -94,6 +112,68 @@ load_remote_source() {
     if [ ! -f "$MODULE_ENTRY" ]; then
         printf 'Error: gwyn-tool entry missing from the downloaded archive.\n' >&2
         return 1
+    fi
+}
+
+install_self() {
+    local command install_dir install_path first_line resolved resolved_real install_real
+    if [ -z "${HOME:-}" ] || [[ "$HOME" != /* ]]; then
+        printf 'Error: HOME must be an absolute path.\n' >&2
+        return 1
+    fi
+    for command in curl mktemp; do
+        if ! command -v "$command" >/dev/null 2>&1; then
+            printf 'Error: required command not found: %s\n' "$command" >&2
+            return 1
+        fi
+    done
+
+    install_dir="${HOME%/}/.local/bin"
+    install_path="$install_dir/gwyn-tool"
+    if [ -d "$install_path" ]; then
+        printf 'Error: install path is a directory: %s\n' "$(display_path "$install_path")" >&2
+        return 1
+    fi
+
+    mkdir -p -- "$install_dir" || return 1
+    INSTALL_TEMP="$(mktemp "$install_dir/.gwyn-tool.XXXXXX")" || return 1
+    trap 'rm -f -- "$INSTALL_TEMP"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+
+    printf 'Fetching gwyn-tool from GitHub main...\n' >&2
+    curl -fLsS "$SCRIPT_RAW_URL" -o "$INSTALL_TEMP" || return 1
+
+    IFS= read -r first_line <"$INSTALL_TEMP" || first_line=""
+    if [ ! -s "$INSTALL_TEMP" ] || [ "$first_line" != '#!/usr/bin/env bash' ]; then
+        printf 'Error: downloaded file is not a valid gwyn-tool script.\n' >&2
+        return 1
+    fi
+    if ! bash -n "$INSTALL_TEMP"; then
+        printf 'Error: downloaded gwyn-tool script failed syntax check.\n' >&2
+        return 1
+    fi
+
+    chmod 0755 "$INSTALL_TEMP" || return 1
+    mv -f -- "$INSTALL_TEMP" "$install_path" || return 1
+    INSTALL_TEMP=""
+    trap - EXIT
+
+    printf 'Installed gwyn-tool to %s\n' "$(display_path "$install_path")"
+
+    hash -r 2>/dev/null || true
+    resolved="$(command -v gwyn-tool 2>/dev/null || true)"
+    if [ -z "$resolved" ]; then
+        printf 'Note: %s is not in PATH. Add it to run gwyn-tool directly.\n' \
+            "$(display_path "$install_dir")" >&2
+    else
+        resolved_real="$(resolve_script_path "$resolved" 2>/dev/null || printf '%s' "$resolved")"
+        install_real="$(resolve_script_path "$install_path" 2>/dev/null || printf '%s' "$install_path")"
+        if [ "$resolved_real" != "$install_real" ]; then
+            printf 'Note: gwyn-tool in PATH currently resolves to %s instead of %s.\n' \
+                "$(display_path "$resolved")" "$(display_path "$install_path")" >&2
+        fi
     fi
 }
 
@@ -579,7 +659,8 @@ main() {
         return 2
     fi
 
-    if [ "$OPEN_AGENT_SETUP" -eq 1 ]; then
+    case "$ACTION" in
+    config)
         if [ -z "$SCRIPT_SOURCE" ] && [ ! -t 0 ] && [ -t 1 ]; then
             # Give the menu a terminal while Bash keeps reading the launcher from its pipe.
             { exec {input_fd}</dev/tty; } 2>/dev/null || true
@@ -602,7 +683,12 @@ main() {
         load_remote_source || return 1
         python3 -B "$MODULE_ENTRY" archive "$SOURCE_ARCHIVE_URL" <&"$input_fd"
         return
-    fi
+        ;;
+    install)
+        install_self
+        return
+        ;;
+    esac
 
     trap 'exit 130' INT
     trap 'exit 143' TERM
