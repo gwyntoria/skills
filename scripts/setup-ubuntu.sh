@@ -8,7 +8,7 @@ set -euo pipefail
 # Usage:
 #   ./setup-ubuntu.sh  Install
 #
-# Interactive Fish/Zsh/Bash setup, plugins, prompts, development runtimes and AI tools.
+# Interactive Fish/Zsh/Bash setup, plugins, prompts and development runtimes.
 #
 # Target:
 #   - Ubuntu Desktop, Server or WSL; amd64 or arm64; ordinary user with sudo
@@ -90,20 +90,8 @@ readonly STEP_TEXTLINT=26 STEP_SHFMT=27
 readonly SHFMT_VERSION=v3.14.1
 
 # ------------------------------------------------------------
-# Output helpers
+# Helpers
 # ------------------------------------------------------------
-
-log() {
-    printf '\n\033[1;34m==> %s\033[0m\n' "$1"
-}
-
-success() {
-    printf '\033[1;32m✓ %s\033[0m\n' "$1"
-}
-
-warn() {
-    printf '\033[1;33m! %s\033[0m\n' "$1"
-}
 
 command_exists() {
     command -v "$1" >/dev/null 2>&1
@@ -223,44 +211,6 @@ append_unless_active_line_contains() {
 
     if ! active_line_contains "$fragment" "$file"; then
         printf '\n%s\n' "$line" >>"$file"
-    fi
-}
-
-remove_exact_line() {
-    local line="$1"
-    local file="$2"
-    local directory
-    local filename
-    local temporary_file
-    local grep_status
-
-    [ -f "$file" ] || return 0
-
-    # 替换符号链接的目标文件，保留用户的配置链接。
-    file="$(readlink -f -- "$file")" || return 1
-    directory="$(dirname "$file")"
-    filename="$(basename "$file")"
-    temporary_file="$(mktemp "$directory/.${filename}.tmp.XXXXXX")" || return 1
-
-    if grep -Fvx -- "$line" "$file" >"$temporary_file"; then
-        :
-    else
-        grep_status="$?"
-
-        if [ "$grep_status" -ne 1 ]; then
-            rm -f -- "$temporary_file"
-            warn "Could not update $file"
-            return 1
-        fi
-    fi
-
-    if cmp -s "$file" "$temporary_file"; then
-        rm -f -- "$temporary_file"
-    else
-        if ! chmod --reference="$file" "$temporary_file" || ! mv -- "$temporary_file" "$file"; then
-            rm -f -- "$temporary_file"
-            return 1
-        fi
     fi
 }
 
@@ -408,23 +358,21 @@ usage() {
 # 约定：0 继续执行，1 已打印 usage，2 选项错误。这里不自己 exit，
 # 退出码统一由 main 决定。
 parse_args() {
-    while [ "$#" -gt 0 ]; do
-        case "$1" in
-        -h | --help)
-            usage
-            return 1
-            ;;
-        *)
-            printf '错误：未知选项：%s\n\n' "$1" >&2
-            usage >&2
-            return 2
-            ;;
-        esac
+    if [ "$#" -eq 0 ]; then
+        return 0
+    fi
 
-        shift
-    done
-
-    return 0
+    case "$1" in
+    -h | --help)
+        usage
+        return 1
+        ;;
+    *)
+        printf '错误：未知选项：%s\n\n' "$1" >&2
+        usage >&2
+        return 2
+        ;;
+    esac
 }
 
 # ------------------------------------------------------------
@@ -432,14 +380,14 @@ parse_args() {
 # ------------------------------------------------------------
 
 install_system_packages() {
-    local package
+    local package status
     local -a missing=()
 
     printf "检查系统基础包\n"
 
     for package in "${SYSTEM_PACKAGES[@]}"; do
-        if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null |
-            grep -Fqx 'install ok installed'; then
+        status=$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)
+        if [ "$status" != 'install ok installed' ]; then
             missing+=("$package")
         fi
     done
@@ -521,14 +469,6 @@ install_homebrew() {
     eza --version
 }
 
-check_git() {
-    log "Checking Git"
-
-    git --version
-
-    success "Git installed"
-}
-
 install_lazygit() {
     if command_exists lazygit; then
         lazygit --version
@@ -568,7 +508,7 @@ configure_inputrc() {
 
 install_starship() {
     if ! command_exists starship; then
-        curl -fsS https://starship.rs/install.sh | sh -s -- -y -b "$LOCAL_BIN"
+        curl -fsSL https://starship.rs/install.sh | sh -s -- -y -b "$LOCAL_BIN"
     fi
     starship --version
 }
@@ -657,7 +597,7 @@ install_node() (
     for existing_source in "${NODESOURCE_LIST%/*}"/*.list "${NODESOURCE_LIST%/*}"/*.sources; do
         [ -f "$existing_source" ] || continue
         [ "$existing_source" != "$NODESOURCE_LIST" ] || continue
-        if grep -Ev '^[[:space:]]*#' "$existing_source" | grep -q 'deb.nodesource.com'; then
+        if awk '!/^[[:space:]]*#/ && /deb[.]nodesource[.]com/ { found=1 } END { exit !found }' "$existing_source"; then
             printf '错误：已有其他 NodeSource 源，保留配置：%s\n' "$existing_source" >&2
             return 1
         fi
@@ -916,13 +856,13 @@ run_step() {
     )
     result=$?
     set -e
-    STEP_CODES[$id]="$result"
-    STEP_LABELS[$id]="$label"
-    STEP_REMEDIES[$id]="$remedy"
+    STEP_CODES[id]="$result"
+    STEP_LABELS[id]="$label"
+    STEP_REMEDIES[id]="$remedy"
     if [ "$result" -eq 0 ]; then
-        STEP_STATES[$id]='成功'
+        STEP_STATES[id]='成功'
     else
-        STEP_STATES[$id]='失败'
+        STEP_STATES[id]='失败'
         printf '%s失败（退出码 %s），继续其他独立步骤。%s\n' "$RED" "$result" "$RESET" >&2
     fi
 }
@@ -1038,6 +978,7 @@ discover_zsh_path() {
             value=${BASH_REMATCH[1]}
         elif [[ "$value" =~ $double_quoted ]] || [[ "$value" =~ $unquoted ]]; then
             value=${BASH_REMATCH[1]}
+            # shellcheck disable=SC2016
             case "$value" in
             '$HOME/'*) value="$HOME/${value#\$HOME/}" ;;
             '${HOME}/'*) value="$HOME/${value#\$\{HOME\}/}" ;;
@@ -1151,15 +1092,14 @@ end_component_config() {
     printf '# <<< setup-ubuntu.sh %s <<<\n' "$1" >>"$2"
 }
 
-prepare_plugin_config() {
+prepare_plugin_config() (
     local file="$1" block staging id name step cleanup_command
     block=$(mktemp "${file}.plugins.XXXXXX")
-    printf -v cleanup_command 'rm -f -- %q %q' "$file" "$block"
+    printf -v cleanup_command 'rm -f -- %q' "$block"
     # shellcheck disable=SC2064
     trap "$cleanup_command" EXIT
     staging=$(mktemp "${file}.stage.XXXXXX")
-    # The parent configuration transaction owns every temporary file.
-    printf -v cleanup_command 'rm -f -- %q %q %q' "$file" "$block" "$staging"
+    printf -v cleanup_command 'rm -f -- %q %q' "$block" "$staging"
     # shellcheck disable=SC2064
     trap "$cleanup_command" EXIT
     awk '
@@ -1177,6 +1117,7 @@ prepare_plugin_config() {
         name=${PLUGIN_NAMES[id]} step=$((STEP_PLUGIN_BASE + id))
         if [ "${PLUGIN_SELECTED[id]}" -eq 0 ] || [ "${STEP_STATES[step]}" = '成功' ]; then
             begin_component_config "plugin-$name" "$block"
+            # shellcheck disable=SC2016
             printf 'plugins=("${(@)plugins:#%s}")\n' "$name" >>"$block"
             if [ "${PLUGIN_SELECTED[id]}" -eq 1 ]; then
                 printf 'plugins+=(%s)\n' "$name" >>"$block"
@@ -1197,7 +1138,7 @@ prepare_plugin_config() {
         END { if (!inserted) exit 1 }
     ' "$file" >"$staging"
     cat "$staging" >"$file"
-}
+)
 
 prepare_prompt_config() (
     local file="$1" original="$2" staging keep_theme=0
@@ -1208,6 +1149,7 @@ prepare_prompt_config() (
         remove_managed_block "$WT_HOOK_START" "$WT_HOOK_END" "$file"
         begin_component_config starship "$file"
         if ! active_line_contains "starship init $SHELL_NAME" "$file"; then
+            # shellcheck disable=SC2016
             printf 'if [ -z "${_ENV_SETUP_WSL_STARSHIP_LOADED:-}" ]; then\n    eval "$(starship init %s)"\n    _ENV_SETUP_WSL_STARSHIP_LOADED=1\nfi\n' "$SHELL_NAME" >>"$file"
         fi
         end_component_config starship "$file"
@@ -1225,10 +1167,11 @@ prepare_prompt_config() (
             # shellcheck disable=SC2064
             trap "$cleanup_command" EXIT
             if ! awk '
-                $0 !~ /^[[:space:]]*#/ && /(^|[;&|[:space:]])(source|[.]|\\[.])[[:space:]]+[^#]*oh-my-zsh\.sh/ {
+                !inserted && $0 !~ /^[[:space:]]*#/ && /(^|[;&|[:space:]])(source|[.]|\\[.])[[:space:]]+[^#]*oh-my-zsh\.sh/ {
                     print "# >>> setup-ubuntu.sh prompt-theme >>>"
                     print "ZSH_THEME=\"\""
                     print "# <<< setup-ubuntu.sh prompt-theme <<<"
+                    inserted=1
                 }
                 { print }
             ' "$file" >"$staging"; then
@@ -1247,6 +1190,7 @@ prepare_prompt_config() (
         # 旧版把提示符与 Windows 钩子放在同一块；更新失败时仍保留提示符。
         if [ "$had_prompt" -eq 1 ] && ! active_line_contains "starship init $SHELL_NAME" "$file"; then
             begin_component_config starship "$file"
+            # shellcheck disable=SC2016
             printf 'eval "$(starship init %s)"\n' "$SHELL_NAME" >>"$file"
             end_component_config starship "$file"
         fi
@@ -1357,6 +1301,7 @@ FISH
         brew_path=$(type -P brew)
         # Fish escaping is performed by fish rather than Bash printf %q.
         begin_component_config homebrew "$temporary_file"
+        # shellcheck disable=SC2016
         "$SHELL_PATH" --no-config -c 'printf "%s shellenv fish | source\n" (string escape -- $argv[1])' -- "$brew_path" >>"$temporary_file"
         end_component_config homebrew "$temporary_file"
     fi
@@ -1466,12 +1411,14 @@ prepare_shell_config() (
     if [ "${STEP_STATES[STEP_USER_BIN]:-}" = '成功' ] || [ "${STEP_STATES[STEP_UV]:-}" = '成功' ] ||
         [ "${STEP_STATES[STEP_STARSHIP]:-}" = '成功' ]; then
         begin_component_config paths "$temporary_file"
+        # shellcheck disable=SC2016
         append_once 'export PATH="$HOME/.local/bin:$PATH"' "$temporary_file"
         end_component_config paths "$temporary_file"
     fi
     if [ "${STEP_STATES[STEP_BREW]:-}" = '成功' ] || [ "${STEP_STATES[STEP_LAZY_BREW]:-}" = '成功' ]; then
         local brew_path brew_line
         brew_path=$(type -P brew)
+        # shellcheck disable=SC2016
         printf -v brew_line 'eval "$(%q shellenv %s)"' "$brew_path" "$SHELL_NAME"
         begin_component_config homebrew "$temporary_file"
         append_once "$brew_line" "$temporary_file"
@@ -1509,6 +1456,7 @@ FZF
                 append_unless_active_line_contains 'export ZSH=' "$omz_line" "$temporary_file"
                 # Preserve user themes, including an explicitly empty theme.
                 append_unless_active_line_contains 'ZSH_THEME=' 'ZSH_THEME="robbyrussell"' "$temporary_file"
+                # shellcheck disable=SC2016
                 append_once 'source "$ZSH/oh-my-zsh.sh"' "$temporary_file"
             fi
             end_component_config oh-my-zsh "$temporary_file"
@@ -1592,7 +1540,7 @@ needs_system_packages() {
     3) ! command_exists uv && ! command_exists curl ;;
     4) return 1 ;; # NodeSource prepares its own apt prerequisites without removal.
     5) ! command_exists starship && ! command_exists curl ;;
-    6) ! command_exists fzf ;;
+    6) return 1 ;; # fzf is installed directly via apt without SYSTEM_PACKAGES.
     *) return 1 ;;
     esac
 }
@@ -1700,7 +1648,7 @@ run_install() {
     printf '系统：%s；架构：%s；环境：' "$UBUNTU_NAME" "$CPU_ARCH"
     if [ "$IS_WSL" -eq 1 ]; then printf 'WSL\n'; else printf '原生 Ubuntu\n'; fi
     if [ "$SHELL_NAME" = zsh ]; then
-        printf '必做：%sOh My Zsh%s，安装位置：%s%s%s（复用已有���装，不覆盖启动文件）。\n' "$CYAN" "$RESET" "$BLUE" "$OMZ_DIR" "$RESET"
+        printf '必做：%sOh My Zsh%s，安装位置：%s%s%s（复用已有安装，不覆盖启动文件）。\n' "$CYAN" "$RESET" "$BLUE" "$OMZ_DIR" "$RESET"
         if [ ! -s "$OMZ_DIR/oh-my-zsh.sh" ] && ! command_exists git; then
             printf '%sOh My Zsh 依赖 git：缺失时必须安装。%s\n' "$YELLOW" "$RESET"
         fi
@@ -1801,7 +1749,8 @@ run_install() {
     export PATH="$LOCAL_BIN:$PATH"
     if [ "$SYSTEM_SELECTED" -eq 0 ]; then
         skip_step "$STEP_SHFMT" 'shfmt（Bash IDE）' '用户未选择系统基础包'
-    elif [ "${STEP_STATES[STEP_USER_BIN]}" != '成功' ]; then
+    elif [ "${STEP_STATES[STEP_USER_BIN]}" != '成功' ] ||
+        { [ "${STEP_STATES[1]}" != '成功' ] && ! command_exists curl; }; then
         skip_step "$STEP_SHFMT" 'shfmt（Bash IDE）' '因依赖失败跳过' "$rerun_command"
     else
         run_step "$STEP_SHFMT" 'shfmt（Bash IDE）' "$rerun_command" install_shfmt
@@ -1832,7 +1781,11 @@ run_install() {
         fi
         dependency_failed=0
         if needs_system_packages "$component_id" && [ "${STEP_STATES[1]}" != '成功' ]; then dependency_failed=1; fi
-        if [ "$component_id" -eq 3 ] && ! command_exists uv && [ "${STEP_STATES[STEP_USER_BIN]}" != '成功' ]; then dependency_failed=1; fi
+        if { [ "$component_id" -eq 3 ] && ! command_exists uv ||
+            [ "$component_id" -eq 5 ] && ! command_exists starship; } &&
+            [ "${STEP_STATES[STEP_USER_BIN]}" != '成功' ]; then
+            dependency_failed=1
+        fi
         if [ "$dependency_failed" -eq 1 ]; then
             skip_step "$step_id" "${COMPONENT_LABELS[component_id]}" '因依赖失败跳过' "$runtime_command"
         else
