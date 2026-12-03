@@ -968,7 +968,7 @@ class RuleInstall(Installation):
 
     def reset(self):
         self.explicit = set()
-        self.targets = {0}
+        self.targets = set()
         self.visited = False
 
     def run(self):
