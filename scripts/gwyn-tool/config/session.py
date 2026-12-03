@@ -461,16 +461,20 @@ class Session:
                     choices.pop("agy")
                 if kind == "Skill":
                     choices = {"shared": "Shared", **choices}
+                selected_indices = state["selected"].setdefault(
+                    scope_name,
+                    set(range(len(choices))) if scope_name == "global" else {0},
+                )
                 selected = self.select_agents(
                     f"{kind} / List / {scope_name.title()}",
                     choices,
-                    state["selected"],
+                    selected_indices,
                 )
                 if not selected:
                     raise Back
             self.list_local(kind, scope_name, selected)
 
-        state = {"mode": 0, "scope": 0, "selected": {0}}
+        state = {"mode": 0, "scope": 0, "selected": {}}
         choose_steps((mode, scope, locations))
 
     def list_local(self, kind, scope, selected):
