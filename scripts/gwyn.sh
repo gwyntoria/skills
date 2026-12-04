@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 
 SCRIPT_SOURCE="${BASH_SOURCE[0]:-}"
-PROGRAM_NAME="${SCRIPT_SOURCE:-gwyn-tool.sh}"
+PROGRAM_NAME="${SCRIPT_SOURCE:-gwyn.sh}"
 PROGRAM_NAME="${PROGRAM_NAME##*/}"
 ACTION="upgrade"
 # Stamped during install_self; inspected from the installed script on update.
 # shellcheck disable=SC2034
 LAUNCHER_VERSION=""
-SCRIPT_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh
+SCRIPT_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn.sh
 VERSION_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool/version.yaml
 SOURCE_ARCHIVE_URL=https://codeload.github.com/gwyntoria/skills/tar.gz/refs/heads/main
 SOURCE_TEMP=""
@@ -25,13 +25,13 @@ display_path() {
 }
 
 usage() {
-    printf 'Usage: %s [upgrade | install | update | agent | help]\n' "$PROGRAM_NAME"
+    printf 'Usage: %s [upgrade | install | update | tool | help]\n' "$PROGRAM_NAME"
     printf '\n'
     printf 'Arguments:\n'
     printf '  upgrade   Update Skills, Agents, Homebrew and npm global packages (default)\n'
-    printf '  install   Download the latest gwyn-tool script from GitHub main and install it to ~/.local/bin/gwyn-tool\n'
+    printf '  install   Download gwyn.sh from GitHub main and install it to ~/.local/bin/gwyn\n'
     printf '  update    Alias for install\n'
-    printf '  agent     Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
+    printf '  tool      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
     printf '  help      Show this help message\n'
     printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI, Homebrew and npm global packages, including supported Agent plugins and extensions.\n'
     printf 'Updates run directly from the installed script.\n'
@@ -58,8 +58,8 @@ parse_args() {
     install | update)
         ACTION="install"
         ;;
-    agent)
-        ACTION="agent"
+    tool)
+        ACTION="tool"
         ;;
     help)
         usage
@@ -107,7 +107,7 @@ load_remote_source() {
     trap 'exit 143' TERM
     trap 'exit 129' HUP
 
-    printf 'Fetching gwyn-tool from GitHub main...\n' >&2
+    printf 'Fetching tool menu sources from GitHub main...\n' >&2
     curl -fLsS "$SOURCE_ARCHIVE_URL" -o "$SOURCE_TEMP/source.tar.gz" || return 1
     # Extract the module tree and the resources it uses from the same snapshot.
     tar -xzf "$SOURCE_TEMP/source.tar.gz" -C "$SOURCE_TEMP" -- \
@@ -115,7 +115,7 @@ load_remote_source() {
         skills-main/scripts/statusline || return 1
     MODULE_ENTRY="$SOURCE_TEMP/skills-main/scripts/gwyn-tool/main.py"
     if [ ! -f "$MODULE_ENTRY" ]; then
-        printf 'Error: gwyn-tool entry missing from the downloaded archive.\n' >&2
+        printf 'Error: tool menu entry missing from the downloaded archive.\n' >&2
         return 1
     fi
 }
@@ -220,13 +220,13 @@ install_self() {
     done
 
     install_dir="${HOME%/}/.local/bin"
-    install_path="$install_dir/gwyn-tool"
+    install_path="$install_dir/gwyn"
     if [ -d "$install_path" ]; then
         printf 'Error: install path is a directory: %s\n' "$(display_path "$install_path")" >&2
         return 1
     fi
 
-    printf 'Checking gwyn-tool version...\n' >&2
+    printf 'Checking gwyn version...\n' >&2
     version_yaml="$(curl -fLsS "$VERSION_RAW_URL")" || return 1
     if ! remote_version="$(parse_yaml_version launcher <<<"$version_yaml")"; then
         printf 'Error: failed to read launcher version from %s\n' "$VERSION_RAW_URL" >&2
@@ -237,24 +237,24 @@ install_self() {
     if local_version="$(read_installed_launcher_version "$install_path")"; then
         cmp="$(compare_versions "$local_version" "$remote_version")"
         if [ "$cmp" -eq 0 ]; then
-            printf 'gwyn-tool is already up to date (v%s).\n' "$local_version"
+            printf 'gwyn is already up to date (v%s).\n' "$local_version"
             return 0
         fi
         if [ "$cmp" -gt 0 ]; then
-            printf 'gwyn-tool is already at a newer version (local v%s, remote v%s); skipping update.\n' \
+            printf 'gwyn is already at a newer version (local v%s, remote v%s); skipping update.\n' \
                 "$local_version" "$remote_version"
             return 0
         fi
-        printf 'Updating gwyn-tool from v%s to v%s...\n' "$local_version" "$remote_version" >&2
+        printf 'Updating gwyn from v%s to v%s...\n' "$local_version" "$remote_version" >&2
     elif [ -f "$install_path" ]; then
-        printf 'Updating gwyn-tool to v%s...\n' "$remote_version" >&2
+        printf 'Updating gwyn to v%s...\n' "$remote_version" >&2
     else
-        printf 'Installing gwyn-tool v%s...\n' "$remote_version" >&2
+        printf 'Installing gwyn v%s...\n' "$remote_version" >&2
     fi
 
     mkdir -p -- "$install_dir" || return 1
-    INSTALL_TEMP="$(mktemp "$install_dir/.gwyn-tool.XXXXXX")" || return 1
-    STAMP_TEMP="$(mktemp "$install_dir/.gwyn-tool.XXXXXX")" || {
+    INSTALL_TEMP="$(mktemp "$install_dir/.gwyn.XXXXXX")" || return 1
+    STAMP_TEMP="$(mktemp "$install_dir/.gwyn.XXXXXX")" || {
         rm -f -- "$INSTALL_TEMP"
         INSTALL_TEMP=""
         return 1
@@ -268,15 +268,15 @@ install_self() {
 
     IFS= read -r first_line <"$INSTALL_TEMP" || first_line=""
     if [ ! -s "$INSTALL_TEMP" ] || [ "$first_line" != '#!/usr/bin/env bash' ]; then
-        printf 'Error: downloaded file is not a valid gwyn-tool script.\n' >&2
+        printf 'Error: downloaded file is not a valid gwyn.sh script.\n' >&2
         return 1
     fi
     if ! stamp_launcher_version "$INSTALL_TEMP" "$remote_version" "$STAMP_TEMP"; then
-        printf 'Error: downloaded gwyn-tool script is missing version placeholder.\n' >&2
+        printf 'Error: downloaded gwyn.sh script is missing version placeholder.\n' >&2
         return 1
     fi
     if ! bash -n "$STAMP_TEMP"; then
-        printf 'Error: downloaded gwyn-tool script failed syntax check.\n' >&2
+        printf 'Error: downloaded gwyn.sh script failed syntax check.\n' >&2
         return 1
     fi
 
@@ -287,18 +287,18 @@ install_self() {
     STAMP_TEMP=""
     trap - EXIT
 
-    printf 'Installed gwyn-tool v%s to %s\n' "$remote_version" "$(display_path "$install_path")"
+    printf 'Installed gwyn v%s to %s\n' "$remote_version" "$(display_path "$install_path")"
 
     hash -r 2>/dev/null || true
-    resolved="$(command -v gwyn-tool 2>/dev/null || true)"
+    resolved="$(command -v gwyn 2>/dev/null || true)"
     if [ -z "$resolved" ]; then
-        printf 'Note: %s is not in PATH. Add it to run gwyn-tool directly.\n' \
+        printf 'Note: %s is not in PATH. Add it to run gwyn directly.\n' \
             "$(display_path "$install_dir")" >&2
     else
         resolved_real="$(resolve_script_path "$resolved" 2>/dev/null || printf '%s' "$resolved")"
         install_real="$(resolve_script_path "$install_path" 2>/dev/null || printf '%s' "$install_path")"
         if [ "$resolved_real" != "$install_real" ]; then
-            printf 'Note: gwyn-tool in PATH currently resolves to %s instead of %s.\n' \
+            printf 'Note: gwyn in PATH currently resolves to %s instead of %s.\n' \
                 "$(display_path "$resolved")" "$(display_path "$install_path")" >&2
         fi
     fi
@@ -782,12 +782,12 @@ main() {
     *) return 2 ;;
     esac
     if [ "${BASH_VERSINFO[0]:-0}" -lt 5 ]; then
-        printf 'Error: gwyn-tool requires Bash 5.x or later.\n' >&2
+        printf 'Error: gwyn requires Bash 5.x or later.\n' >&2
         return 2
     fi
 
     case "$ACTION" in
-    agent)
+    tool)
         if [ -z "$SCRIPT_SOURCE" ] && [ ! -t 0 ] && [ -t 1 ]; then
             # Give the menu a terminal while Bash keeps reading the launcher from its pipe.
             { exec {input_fd}</dev/tty; } 2>/dev/null || true
@@ -797,7 +797,7 @@ main() {
             return 2
         fi
         if ! command -v python3 >/dev/null 2>&1; then
-            printf 'Error: agent requires Python 3.10 or later (python3).\n' >&2
+            printf 'Error: tool requires Python 3.10 or later (python3).\n' >&2
             return 2
         fi
         if [ -n "$SCRIPT_SOURCE" ]; then

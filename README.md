@@ -115,30 +115,32 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 ## Rules
 
-文件检查和代码注释规则由 [`final-check`](skills/work/final-check/SKILL.md) 提供。[`scripts/gwyn-tool.sh`](scripts/gwyn-tool.sh) 的 `agent` 菜单可以安装和卸载 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
+目前 `gwyn tool` 中安装的规则来自 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
 
 ## Scripts
 
-[`scripts/`](scripts/) 下是 Ubuntu 配置脚本、Agent 更新脚本和 Agent 配置 TUI(gwyn-tool)。
+[`scripts/`](scripts/) 下包含 Ubuntu 配置脚本、`gwyn` 启动器和状态栏脚本。
 
 | 脚本 | 运行环境 | 说明 |
 | --- | --- | --- |
 | [`setup-ubuntu.sh`](scripts/setup-ubuntu.sh) | Ubuntu（原生 / WSL） | 通过 TUI 选择基础包、开发环境与 AI 工具，选择 Fish/Zsh/Bash（默认 Fish）、准备启动配置并切换默认 shell |
-| [`gwyn-tool.sh`](scripts/gwyn-tool.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `agent` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
+| [`gwyn.sh`](scripts/gwyn.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `tool` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
 | [`claude-code.sh`](scripts/statusline/claude-code.sh) | Claude Code | 状态栏脚本 |
 | [`antigravity.py`](scripts/statusline/antigravity.py) | Antigravity CLI (`agy`) | Powerline 风格状态栏脚本（Catppuccin Mocha 配色，需 Nerd Font）。 |
 
-### gwyn-tool
+### gwyn tool
 
-`gwyn-tool` 主要用于管理我个人常用的一些 skills、rules、agents。执行 `bash scripts/gwyn-tool.sh agent` 或者 `python3 scripts/gwyn-tool/main.py` 进入 TUI。
+`gwyn tool` 用于管理我个人常用的 Skills、Rules 和 Agent。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
 
-亦可使用如下命令将脚本安装到本地：
+用以下命令将脚本安装到 `~/.local/bin/gwyn`：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh | bash -s -- install
+curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn.sh | bash -s -- install
 ```
 
-![gwyn-tool](./assets/gwyn-tool.png)
+安装后，运行 `gwyn tool` 打开配置菜单，运行 `gwyn update` 更新启动器，直接运行 `gwyn` 更新已安装的 Skills、受支持的 Agent、Homebrew 和 npm 全局包。
+
+![gwyn 配置菜单](./assets/gwyn-tool.png)
 
 ### Mac 或 Ubuntu 下直接运行
 
@@ -149,7 +151,7 @@ curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/sc
 ```
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool.sh | bash -s -- agent
+curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn.sh | bash -s -- tool
 ```
 
 ## License
