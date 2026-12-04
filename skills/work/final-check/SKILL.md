@@ -5,6 +5,7 @@ description: >
   Not for pure Q&A, code explanation, or quick one-off snippets.
   When to use: 代码检查, 格式化, 规范检查, 收尾检查, 跑一下 lint, 看看格式对不对, final check, format code, run linter, check markdown, verify shell script.
   Dispatch intent: Post-edit quality gate, syntax/style verification, Python/Shell/Markdown file modification cleanup.
+disable-model-invocation: false
 ---
 
 # Check Changed Files
