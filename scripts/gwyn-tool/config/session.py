@@ -291,9 +291,9 @@ class Session:
         selected = set()
         labels = {
             "codex": "Codex",
-            "claude": "Claude Code (with statusline)",
             "pi": "Pi (with statusline and two packages)",
             "agy": "Antigravity (with statusline)",
+            "claude": "Claude Code (with statusline)",
         }
         while True:
             agents = self.select_agents("Agent / Install", labels, selected)
@@ -649,9 +649,10 @@ class SkillInstall(Installation):
     def choose_agents(self):
         if not self.selected:
             return False
-        choices = {"codex": "Shared", "claude-code": "Claude Code"}
+        choices = {"codex": "Shared"}
         if self.scope == "global":
             choices["agy"] = AGENTS["agy"]
+        choices["claude-code"] = AGENTS["claude"]
         self.agents = self.session.select_agents(
             f"{self.title} / Agents for skills", choices, self.targets
         )
@@ -1222,7 +1223,7 @@ class ContentRemoval:
         self.screen = session.screen
         self.kind = kind
         self.scope_index = 0
-        self.selected_locations = {0}
+        self.selected_locations = {"codex"}
         self.scan_signature = None
         self.explicit = set()
 
@@ -1236,18 +1237,24 @@ class ContentRemoval:
         return f"Remove / {SCOPES[self.scope_index].title()}"
 
     def locations(self):
-        labels = {
-            "codex": "Shared" if self.kind == "Skill" else "Codex",
-            "claude": "Claude Code",
-        }
+        labels = {"codex": "Shared" if self.kind == "Skill" else "Codex"}
         if self.scope_index == 0 and self.kind == "Rule":
             labels["pi"] = "Pi (rules only)"
         if self.scope_index == 0:
             labels["agy"] = AGENTS["agy"]
-        self.selected_locations.intersection_update(range(len(labels)))
-        self.agents = self.session.select_agents(
-            f"{self.title} / Agents", labels, self.selected_locations
-        )
+        labels["claude"] = AGENTS["claude"]
+        keys = list(labels)
+        selected = {
+            index
+            for index, agent in enumerate(keys)
+            if agent in self.selected_locations
+        }
+        try:
+            self.agents = self.session.select_agents(
+                f"{self.title} / Agents", labels, selected
+            )
+        finally:
+            self.selected_locations = {keys[index] for index in selected}
         if not self.agents:
             raise Back
 

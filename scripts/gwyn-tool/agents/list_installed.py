@@ -8,9 +8,9 @@ from .user_paths import show
 
 AGENTS = {
     "codex": "Codex",
-    "claude": "Claude Code",
     "pi": "Pi",
     "agy": "Antigravity",
+    "claude": "Claude Code",
 }
 
 

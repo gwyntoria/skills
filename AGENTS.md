@@ -2,6 +2,10 @@
 
 This repo mainly contains personal rules and skills used by agents, as well as some common scripts.
 
+## Version Number
+
+Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes in `scripts/gwyn-tool.sh` or `scripts/gwyn-tool`. Only `patch` can be modified by agents.
+
 ## Testing
 
 Run tests inline or in a temporary directory outside the repository. Keep new test code, fixtures, and test output out of repository files.
