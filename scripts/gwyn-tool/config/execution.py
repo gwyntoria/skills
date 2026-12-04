@@ -10,15 +10,20 @@ from pathlib import Path
 
 from content.paths import SKILL_DIRECTORIES, display, safe_root
 from agents.list_installed import AGENTS, executable_entries
-from agents.statusline_settings import BUNDLED_STATUSLINES, install_setting
+from agents.statusline_settings import (
+    BUNDLED_STATUSLINES,
+    install_setting,
+    install_pi_statusline,
+)
 
 from .screen import Back, paint, stream_command
 from .results import extract_error_reason
 
 
+PI_PACKAGES = ("npm:pi-web-access", "npm:pi-subagents")
 BUNDLES = {
     "claude": (BUNDLED_STATUSLINES["claude"].label,),
-    "pi": ("npm:pi-web-access", "npm:pi-subagents", "npm:pi-powerline-footer"),
+    "pi": (*PI_PACKAGES, BUNDLED_STATUSLINES["pi"].label),
     "agy": (BUNDLED_STATUSLINES["agy"].label,),
 }
 INSTALLERS = {
@@ -160,7 +165,7 @@ class Execution:
                 self.failed += 1
                 self.report(f"{bundle}: {reason}")
                 outcomes.append((bundle, False, reason))
-            elif spec is not None:
+            elif spec is not None and bundle == spec.label:
                 outcomes.append(
                     self.run_item(
                         spec.label, self.statusline, spec, home, statusline
@@ -269,6 +274,21 @@ class Execution:
     def statusline(self, spec, home, source):
         safe_root(str(home), "HOME")
         directory = home / spec.directory
+        if spec.command is None:
+            override = os.environ.get("PI_CODING_AGENT_DIR")
+            if override:
+                directory = safe_root(
+                    str(Path(override).expanduser()), "PI_CODING_AGENT_DIR"
+                )
+            script, migrated = install_pi_statusline(
+                directory, spec.filename, source
+            )
+            self.report(f"Statusline: {script}")
+            if migrated:
+                self.report(
+                    f"Disabled legacy pi-powerline-footer in {directory / 'settings.json'}"
+                )
+            return
         directory.mkdir(parents=True, exist_ok=True)
         script = directory / spec.filename
         target = directory / "settings.json"

@@ -21,7 +21,7 @@ from content.catalog import (
 )
 from content.removal import Removal
 from agents.lifecycle import Lifecycle
-from agents.statusline_settings import BUNDLED_STATUSLINES
+from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
@@ -42,6 +42,7 @@ from .results import (
 from .execution import (
     AGENTS,
     BUNDLES,
+    PI_PACKAGES,
     ACTION_ERRORS,
     Execution,
     require,
@@ -291,7 +292,7 @@ class Session:
         labels = {
             "codex": "Codex",
             "claude": "Claude Code (with statusline)",
-            "pi": "Pi (with three packages)",
+            "pi": "Pi (with statusline and two packages)",
             "agy": "Antigravity (with statusline)",
         }
         while True:
@@ -306,6 +307,10 @@ class Session:
                         f"  {bundle} (bundled)"
                         for bundle in BUNDLES.get(agent, ())
                     )
+                    if agent == "pi":
+                        lines.append(
+                            "  Disable legacy pi-powerline-footer if configured"
+                        )
                 confirmed = self.screen.confirm(
                     "Execution plan / Agent install",
                     lines,
@@ -415,7 +420,7 @@ class Session:
                         agent,
                         command_paths(agent),
                         statusline,
-                        BUNDLES["pi"],
+                        (*PI_PACKAGES, PI_POWERLINE_PACKAGE),
                         execution,
                     )
                     if not operation.execute():
