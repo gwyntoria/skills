@@ -5,7 +5,6 @@ PROGRAM_NAME="${SCRIPT_SOURCE:-gwyn.sh}"
 PROGRAM_NAME="${PROGRAM_NAME##*/}"
 ACTION="upgrade"
 # Stamped during install_self; inspected from the installed script on update.
-# shellcheck disable=SC2034
 LAUNCHER_VERSION=""
 SCRIPT_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn.sh
 VERSION_RAW_URL=https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/gwyn-tool/version.yaml
@@ -305,11 +304,19 @@ install_self() {
 }
 
 run_tool_updates() {
+    local version="$LAUNCHER_VERSION" script_path version_file
     local IN_AGENTS=0
     local TITLE_STYLE='' STEP_COLOR='' DIVIDER_COLOR='' COLOR_RESET=''
     local PROGRESS_ENABLED=0 PROGRESS_ROWS=0 PROGRESS_COLS=0
     local TASK_CURRENT TASK_TOTAL
     local -a RESULTS=() AGENT_RESULTS=()
+
+    if [ -z "$version" ] && [ -n "$SCRIPT_SOURCE" ] && script_path="$(resolve_script_path "$SCRIPT_SOURCE")"; then
+        version_file="${script_path%/*}/gwyn-tool/version.yaml"
+        if [ -r "$version_file" ]; then
+            version="$(parse_yaml_version launcher <"$version_file")"
+        fi
+    fi
 
     if [ -t 1 ] && [ "${TERM:-dumb}" != dumb ] && [ -z "${NO_COLOR:-}" ]; then
         TITLE_STYLE=$'\033[1m'
@@ -324,6 +331,7 @@ run_tool_updates() {
 
     printf '\n'
     printf '%s\n' "##################################################"
+    printf 'gwyn %s\n' "${version:+v}${version:-version unknown}"
     printf 'Update started: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')"
     printf '%s\n' "##################################################"
 
