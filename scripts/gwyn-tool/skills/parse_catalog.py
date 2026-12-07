@@ -9,20 +9,6 @@ from pathlib import Path, PurePosixPath
 NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*")
 
 
-def homepage(text):
-    section = re.search(
-        r"""<section\b[^>]*\baria-labelledby=["']skill-set-heading["'][^>]*>(.*?)</section>""",
-        text,
-        re.I | re.S,
-    )
-    if not section:
-        return []
-    return re.findall(
-        r"""<a\b[^>]*\bhref=["'](?:https://www\.aihero\.dev)?/skills-([a-z0-9][a-z0-9-]*)/?["'][^>]*>""",
-        section[1],
-    )
-
-
 def skill_paths(paths):
     # Keep the root skill or the repository's published skills/ layout.
     # The configured repositories also have plugin mirrors of those skills.
@@ -83,11 +69,8 @@ def archive_names(path):
         return names
 
 
-def main(mode, path):
-    if mode == "archive":
-        names = archive_names(path)
-    else:
-        names = homepage(path.read_text(encoding="utf-8"))
+def main(path):
+    names = archive_names(path)
     names = list(
         dict.fromkeys(name for name in names if name and NAME.fullmatch(name))
     )
@@ -98,7 +81,7 @@ def main(mode, path):
 
 if __name__ == "__main__":
     try:
-        main(sys.argv[1], Path(sys.argv[2]))
+        main(Path(sys.argv[1]))
     except (
         OSError,
         ValueError,

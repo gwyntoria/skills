@@ -77,11 +77,17 @@ def start(mode, archive_url):
         return 2
     from config.screen import Quit, Screen
     from config.session import Session
+    from content.manifest import load_catalog_manifest
 
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGHUP, interrupted)
     root = Path(__file__).resolve().parents[2]
     version = load_version()
+    try:
+        manifest = load_catalog_manifest(root=root)
+    except ValueError as error:
+        print(abbreviate_home(f"Error: {error}"), file=sys.stderr)
+        return 2
     try:
         with TemporaryDirectory(prefix="gwyn-tool-") as work:
             return curses.wrapper(
@@ -92,6 +98,7 @@ def start(mode, archive_url):
                     archive_url,
                     Path(work),
                     version=version,
+                    manifest=manifest,
                 ).run()
             )
     except Quit:

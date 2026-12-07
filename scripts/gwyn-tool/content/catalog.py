@@ -4,46 +4,17 @@ import sys
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from dataclasses import dataclass
 
 from rules import parse_waza, installation
 from skills import parse_catalog
 
 from content.loading import Job, run
+from content.manifest import SKILL_KINDS, load_catalog_manifest
 
 
 GITHUB = "https://github.com/"
 API = "https://api.github.com/repos/"
 RAW = "https://raw.githubusercontent.com/"
-WAZA = "tw93/Waza"
-KAMI = "tw93/kami"
-KAMI_ARCHIVE = f"{GITHUB}{KAMI}/releases/latest/download/kami.zip"
-GWYNTORIA = "gwyntoria/skills"
-
-
-@dataclass(frozen=True)
-class SkillSource:
-    repository: str
-    kind: str = "skill_archive"
-    defaults: str = ""
-
-
-SKILL_SOURCES = (
-    SkillSource(
-        "tw93/waza", defaults="check health hunt learn read think ui write"
-    ),
-    SkillSource(KAMI, "skill_kami"),
-    SkillSource(
-        "mattpocock/skills",
-        "skill_homepage",
-        "setup-matt-pocock-skills grill-with-docs to-spec to-tickets "
-        "improve-codebase-architecture implement-spec writing-for-agents codebase-design wayfinder",
-    ),
-    SkillSource("humanlayer/skills", "skill_fixed", "show-me"),
-    SkillSource(GWYNTORIA, defaults="how why final-check"),
-    SkillSource("titanwings/distilly"),
-)
-WAZA_DEFAULTS = {"waza-waza-anti-patterns", "waza-waza-durable-context"}
 
 
 class InvalidRule(ValueError):
@@ -74,35 +45,34 @@ def download(url, target, phase):
     return target
 
 
-def skill_worker(kind, repository, directory):
-    if kind == "skill_fixed":
-        print("show-me")
-    elif kind == "skill_homepage":
+def skill_worker(kind, repository, directory, manifest):
+    source = manifest.skill_source(repository)
+    if source is None:
+        raise ValueError(f"Unknown skill source: {repository}")
+    if kind == "static_list":
+        for name in source.items:
+            print(name)
+    elif kind == "github_archive":
         path = download(
-            "https://www.aihero.dev/skills",
-            directory / "skills.html",
-            "Downloading catalog",
-        )
-        parse_catalog.main("homepage", path)
-    elif kind == "skill_archive":
-        path = download(
-            f"https://codeload.github.com/{repository}/tar.gz/HEAD",
+            f"https://codeload.github.com/{source.repository}/tar.gz/HEAD",
             directory / "skills.tar.gz",
             "Downloading archive",
         )
-        parse_catalog.main("archive", path)
-    elif kind == "skill_kami":
+        parse_catalog.main(path)
+    elif kind == "raw_skill_md":
         path = download(
-            f"{RAW}{repository}/HEAD/skills/kami/SKILL.md",
+            f"{RAW}{source.repository}/HEAD/{source.skill_file}",
             directory / "SKILL.md",
             "Downloading SKILL.md",
         )
         name = parse_catalog.skill_name(path.read_text(encoding="utf-8"))
         if name is not None:
             print(name)
+    else:
+        raise ValueError(f"Unsupported skill source kind: {kind}")
 
 
-def git_snapshot(directory, pinned):
+def git_snapshot(directory, pinned, waza_repo):
     (directory / "transfer").write_text("Git fallback\n\n")
     rules = directory / "rules"
     rules.mkdir(exist_ok=True)
@@ -119,7 +89,7 @@ def git_snapshot(directory, pinned):
                 "--single-branch",
                 "--branch",
                 "main",
-                f"{GITHUB}{WAZA}.git",
+                f"{GITHUB}{waza_repo}.git",
                 str(repo),
             ],
             check=True,
@@ -158,39 +128,41 @@ def git_snapshot(directory, pinned):
     (directory / "resolved-commit").write_text(commit)
 
 
-def waza_catalog(directory):
+def waza_catalog(directory, waza_repo):
     pinned = ""
     (directory / "rules").mkdir()
     try:
         commit_data = download(
-            f"{API}{WAZA}/commits/main",
+            f"{API}{waza_repo}/commits/main",
             directory / "commit.json",
             "Resolving commit",
         )
         pinned = parse_waza.commit(commit_data)
         catalog = download(
-            f"{API}{WAZA}/contents/rules?ref={pinned}",
+            f"{API}{waza_repo}/contents/rules?ref={pinned}",
             directory / "catalog.json",
             "Downloading catalog",
         )
         names = parse_waza.catalog(catalog)
     except (OSError, ValueError, subprocess.CalledProcessError):
-        git_snapshot(directory, pinned)
+        git_snapshot(directory, pinned, waza_repo)
     else:
         (directory / "names").write_text("\n".join(names))
         (directory / "resolved-commit").write_text(pinned)
 
 
 def worker(kind, value, ref, directory, root, mode, archive_url):
-    if kind.startswith("skill_"):
-        skill_worker(kind, value, directory)
+    manifest = load_catalog_manifest(root=root)
+    waza_repo = manifest.waza_repository
+    if kind in SKILL_KINDS:
+        skill_worker(kind, value, directory, manifest)
     elif kind == "rules-waza":
-        waza_catalog(directory)
+        waza_catalog(directory, waza_repo)
     elif kind == "waza-fallback":
-        git_snapshot(directory, ref)
+        git_snapshot(directory, ref, waza_repo)
     elif kind == "waza-body":
         path = download(
-            f"{RAW}{WAZA}/{parse_waza.validate_commit(ref)}/rules/{value.removeprefix('waza-')}.md",
+            f"{RAW}{waza_repo}/{parse_waza.validate_commit(ref)}/rules/{value.removeprefix('waza-')}.md",
             directory / "rule.md",
             "Downloading rule",
         )
@@ -265,7 +237,7 @@ class Catalogs:
         lines = list(
             dict.fromkeys((job.directory / filename).read_text().splitlines())
         )
-        if job.kind.startswith("skill_") and not lines:
+        if job.kind in SKILL_KINDS and not lines:
             return 1, f"{job.label}: empty catalog"
         directory = job.directory
         if job.kind.startswith("waza-") or job.kind == "rules-waza":

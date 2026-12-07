@@ -9,18 +9,10 @@ from rules import installation
 from agents import list_installed as agent_list
 from content import list_installed
 from content.paths import SKILL_DIRECTORIES
-from content.catalog import (
-    KAMI,
-    WAZA,
-    GITHUB,
-    GWYNTORIA,
-    KAMI_ARCHIVE,
-    SKILL_SOURCES,
-    WAZA_DEFAULTS,
-    Catalogs,
-)
+from content.catalog import GITHUB, Catalogs
 from content.removal import Removal
 from agents.lifecycle import Lifecycle
+from content.manifest import load_catalog_manifest
 from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .screen import Back, Quit, paint, number_shortcut
@@ -100,12 +92,27 @@ def skill_spec(source):
 
 
 class Session:
-    def __init__(self, screen, root, mode, archive_url, work, *, version=None):
+    def __init__(
+        self,
+        screen,
+        root,
+        mode,
+        archive_url,
+        work,
+        *,
+        version=None,
+        manifest=None,
+    ):
         self.screen = screen
         self.root = root
         self.mode = mode
         self.work = work
         self.version = version
+        self.manifest = (
+            manifest
+            if manifest is not None
+            else load_catalog_manifest(root=root)
+        )
         self.home = Path(os.environ.get("HOME") or "/")
         self.project = Path.cwd().resolve()
         self.catalogs = Catalogs(root, mode, archive_url, work)
@@ -512,7 +519,7 @@ class Session:
         self.page("Rule / List / Local", rows)
 
     def list_remote(self, kind):
-        specs = [skill_spec(source) for source in SKILL_SOURCES]
+        specs = [skill_spec(source) for source in self.manifest.skill_sources]
         if kind == "Rule":
             bundled = (
                 BUNDLED_RULES if self.mode == "archive" else PUBLISHED_RULES
@@ -526,7 +533,9 @@ class Session:
             if spec in data:
                 _, label, repository, _ = spec
                 repository = repository or (
-                    WAZA if spec == WAZA_CATALOG else GWYNTORIA
+                    self.manifest.waza_repository
+                    if spec == WAZA_CATALOG
+                    else self.manifest.gwyntoria_repository
                 )
                 lines.extend(
                     [
@@ -579,13 +588,21 @@ class SkillInstall(Installation):
         super().__init__(session)
         self.reset()
 
+    def global_default_targets(self):
+        defaults = set(self.session.manifest.skill_default_targets)
+        return {
+            index
+            for index, key in enumerate(("shared", "agy", "claude"))
+            if key in defaults
+        }
+
     def reset(self):
         self.repositories = {
             index
-            for index, source in enumerate(SKILL_SOURCES)
+            for index, source in enumerate(self.session.manifest.skill_sources)
             if source.defaults
         }
-        self.targets = {0}
+        self.targets = self.global_default_targets()
         self.explicit = set()
         self.visited = set()
         self.selected = {}
@@ -608,18 +625,28 @@ class SkillInstall(Installation):
     def choose_scope(self):
         previous = self.scope
         super().choose_scope()
-        if previous != self.scope and self.scope == "project":
-            self.repositories.clear()
+        if previous != self.scope:
+            if self.scope == "project":
+                self.repositories.clear()
+                self.targets = {0}
+            else:
+                self.targets = self.global_default_targets()
 
     def choose_repositories(self):
         self.screen.multi(
             f"{self.title} / Skill repositories",
-            [source.repository for source in SKILL_SOURCES],
+            [
+                source.repository
+                for source in self.session.manifest.skill_sources
+            ],
             self.repositories,
         )
 
     def choose_skills(self):
-        sources = [SKILL_SOURCES[index] for index in sorted(self.repositories)]
+        sources = [
+            self.session.manifest.skill_sources[index]
+            for index in sorted(self.repositories)
+        ]
         data, self.errors = self.session.catalogs.load(
             "Install / Skill catalogs",
             [skill_spec(source) for source in sources],
@@ -634,12 +661,18 @@ class SkillInstall(Installation):
             if source.repository not in self.visited:
                 self.visited.add(source.repository)
                 if self.scope == "global":
+                    defaults = set(source.defaults)
                     self.explicit.update(
                         (source.repository, name)
                         for name in names
-                        if name in source.defaults.split()
+                        if name in defaults
                     )
-        selection = Selection(groups, self.explicit, skills=True)
+        selection = Selection(
+            groups,
+            self.explicit,
+            skills=True,
+            dependencies=self.session.manifest.skill_dependencies,
+        )
         if groups:
             selection.choose(
                 self.screen, f"{self.title} / Skills by repository"
@@ -737,11 +770,16 @@ class SkillInstall(Installation):
     def choose_recovered_skills(self, source, names):
         explicit = set()
         if self.scope == "global":
-            defaults = set(source.defaults.split())
+            defaults = set(source.defaults)
             explicit.update(
                 (source.repository, name) for name in names if name in defaults
             )
-        selection = Selection({source.repository: names}, explicit, skills=True)
+        selection = Selection(
+            {source.repository: names},
+            explicit,
+            skills=True,
+            dependencies=self.session.manifest.skill_dependencies,
+        )
         try:
             selection.choose(
                 self.screen, f"{self.title} / Retry recovered catalog"
@@ -756,7 +794,8 @@ class SkillInstall(Installation):
 
     def retry_catalogs(self, repositories):
         sources_by_repo = {
-            source.repository: source for source in SKILL_SOURCES
+            source.repository: source
+            for source in self.session.manifest.skill_sources
         }
         sources = [
             sources_by_repo[repo]
@@ -867,7 +906,10 @@ class SkillInstall(Installation):
         repos = []
         ordered = dict.fromkeys(
             (
-                *(source.repository for source in SKILL_SOURCES),
+                *(
+                    source.repository
+                    for source in self.session.manifest.skill_sources
+                ),
                 *self.selected,
                 *catalog_errors,
             )
@@ -920,7 +962,12 @@ class SkillInstall(Installation):
         linked_names = []
         repo_outcomes = {}
         for repository, names in selected_by_repo.items():
-            source = KAMI_ARCHIVE if repository == KAMI else GITHUB + repository
+            spec = self.session.manifest.skill_source(repository)
+            source = (
+                spec.install_source
+                if spec is not None and spec.install_source
+                else GITHUB + repository
+            )
             command = [
                 npx,
                 "--yes",
@@ -979,7 +1026,10 @@ class RuleInstall(Installation):
 
     def reset(self):
         self.explicit = set()
-        self.targets = set()
+        defaults = set(self.session.manifest.rule_default_targets)
+        self.targets = {
+            index for index, key in enumerate(AGENTS) if key in defaults
+        }
         self.visited = False
 
     def run(self):
@@ -1016,10 +1066,17 @@ class RuleInstall(Installation):
             groups["Waza"] = data[WAZA_CATALOG][0]
         groups["Gwyntoria"] = data[BUNDLED_RULES][0]
         if self.scope == "global" and not self.visited:
+            waza_defaults = self.session.manifest.waza_defaults
+            gwyntoria_defaults = self.session.manifest.gwyntoria_defaults
             self.explicit.update(
                 ("Waza", name)
                 for name in groups.get("Waza", [])
-                if name in WAZA_DEFAULTS
+                if name in waza_defaults
+            )
+            self.explicit.update(
+                ("Gwyntoria", name)
+                for name in groups.get("Gwyntoria", [])
+                if name in gwyntoria_defaults
             )
         self.visited = True
         selection = Selection(
@@ -1064,9 +1121,9 @@ class RuleInstall(Installation):
                 name,
             )
             if group == "Waza":
-                origin = f"tw93/Waza @ {self.waza_ref()} / rules/{name.removeprefix('waza-')}.md"
+                origin = f"{self.session.manifest.waza_repository} @ {self.waza_ref()} / rules/{name.removeprefix('waza-')}.md"
             elif self.session.mode == "archive":
-                origin = f"{GWYNTORIA} @ main / rules/{name}.md"
+                origin = f"{self.session.manifest.gwyntoria_repository} @ main / rules/{name}.md"
             else:
                 origin = str(self.session.root / "rules" / f"{name}.md")
             lines.extend(

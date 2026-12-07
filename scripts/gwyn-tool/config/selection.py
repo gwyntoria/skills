@@ -1,29 +1,13 @@
-"""Grouped choices and transitive Matt Pocock skill selection."""
+"""Grouped choices and transitive per-source skill dependency selection."""
 
 from .screen import Back, paint, selection_mark, number_shortcut
 
 
-DEPENDENCIES = {
-    "grill-me": ("grilling",),
-    "grill-with-docs": ("grilling", "domain-modeling"),
-    "tdd": ("codebase-design",),
-    "implement": ("tdd", "code-review"),
-    "implement-spec": ("tdd", "code-review"),
-    "wayfinder": ("grilling", "domain-modeling", "prototype", "research"),
-    "improve-codebase-architecture": (
-        "codebase-design",
-        "grilling",
-        "domain-modeling",
-    ),
-    "triage": ("grilling", "domain-modeling"),
-    "retro": ("writing-for-agents",),
-}
-
-
 class Selection:
-    def __init__(self, groups, explicit, *, skills=False):
+    def __init__(self, groups, explicit, *, skills=False, dependencies=None):
         self.groups = groups
         self.explicit = explicit
+        self.dependencies = dependencies or {}
         self.notice = ""
         self.requirements = {}
         self.missing = {}
@@ -40,6 +24,7 @@ class Selection:
 
     def expand(self, choice, available):
         group, _ = choice
+        group_deps = self.dependencies.get(group, {})
         required = set()
         pending = [choice]
         while pending:
@@ -47,9 +32,9 @@ class Selection:
             if item in required:
                 continue
             required.add(item)
-            if group == "mattpocock/skills":
+            if group_deps:
                 pending.extend(
-                    (group, name) for name in DEPENDENCIES.get(item[1], ())
+                    (group, name) for name in group_deps.get(item[1], ())
                 )
         return required & available, required - available
 
