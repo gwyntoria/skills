@@ -171,6 +171,51 @@ def wrap(text, width):
     yield spans
 
 
+def display_width(text):
+    return sum(cells_for(char) for part, _, _ in chunks(text) for char in part)
+
+
+def _pack_footer_segments(segments, width):
+    sep = " │ "
+    sep_width = display_width(sep)
+    lines = []
+    current = ""
+    current_width = 0
+    for segment in segments:
+        seg_width = display_width(segment)
+        if current and current_width + sep_width + seg_width <= width:
+            current = f"{current}{sep}{segment}"
+            current_width += sep_width + seg_width
+            continue
+        if current:
+            lines.extend(wrap(current, width))
+            current = ""
+            current_width = 0
+        if seg_width <= width:
+            current = segment
+            current_width = seg_width
+        else:
+            lines.extend(wrap(segment, width))
+    if current:
+        lines.extend(wrap(current, width))
+    return lines
+
+
+def wrap_footer(footer, width):
+    """Wrap footer hints across lines without breaking inside '│'-delimited shortcuts."""
+    if width < 1 or not footer:
+        return []
+    if display_width(footer) <= width:
+        return list(wrap(footer, width))
+    compact = footer.replace("  │  ", " │ ")
+    if display_width(compact) <= width:
+        return list(wrap(compact, width))
+    if "│" not in footer:
+        return list(wrap(footer, width))
+    segments = [part.strip() for part in footer.split("│") if part.strip()]
+    return _pack_footer_segments(segments, width)
+
+
 def enable_colors():
     if "NO_COLOR" in os.environ or not curses.has_colors():
         return False
@@ -248,10 +293,19 @@ class Screen:
             self.window.addstr(row, column, text, style)
             column += width
 
-    def body_height(self, *, action_rows=0):
+    def footer_row_count(self, footer):
+        rows, columns = self.window.getmaxyx()
+        if rows <= 1 or columns <= 1:
+            return 0
+        width = columns - 1
+        banner = page_banner(rows, width)
+        max_footer = max(1, rows - len(banner) - 2)
+        return min(max_footer, len(wrap_footer(footer, width)))
+
+    def body_height(self, *, action_rows=0, footer_rows=1):
         rows, columns = self.window.getmaxyx()
         banner = page_banner(rows, columns - 1)
-        return max(0, rows - len(banner) - 2 - action_rows)
+        return max(0, rows - len(banner) - 1 - footer_rows - action_rows)
 
     def display(
         self,
@@ -287,21 +341,27 @@ class Screen:
                 default_colors=(title_color, -1),
             )
         row = len(headings)
-        limit = max(0, rows - row - 1 - (actions is not None))
+        footer_lines = (
+            wrap_footer(footer, width)[: max(1, rows - row - 1)]
+            if rows > 1
+            else []
+        )
+        limit = max(0, rows - row - len(footer_lines) - (actions is not None))
         for index, line in enumerate(lines[offset : offset + limit], offset):
             number = f"{index + 1}.".ljust(number_width) if number_width else ""
             self.draw_line(row, line, width, cursor, index, number)
             row += 1
-        if actions is not None:
+        if actions is not None and row < rows:
             self.draw_row(row, next(wrap(actions, width)))
             row += 1
-        if rows > 1:
-            footer_row = rows - 1
+        if footer_lines:
+            footer_start = rows - len(footer_lines)
             if cursor is not None or actions is not None:
-                footer_row = min(row + 1, footer_row)
-            if len(footer) > width:
-                footer = footer.replace("  │  ", " │ ")
-            self.draw_row(footer_row, next(wrap(footer, width)), curses.A_DIM)
+                footer_start = min(row + 1, footer_start)
+            for offset_row, spans in enumerate(footer_lines):
+                target_row = footer_start + offset_row
+                if target_row < rows:
+                    self.draw_row(target_row, spans, curses.A_DIM)
         self.window.refresh()
 
     def draw_line(self, row, line, width, cursor, index, number):
@@ -345,7 +405,13 @@ class Screen:
         digits = ""
         while True:
             labels = draw()
-            height = max(1, self.body_height())
+            footer_text = self.menu_footer(footer, toggle, len(labels), digits)
+            height = max(
+                1,
+                self.body_height(
+                    footer_rows=self.footer_row_count(footer_text)
+                ),
+            )
             offset = max(
                 0,
                 cursor - height + 1,
@@ -354,7 +420,7 @@ class Screen:
             self.display(
                 title,
                 labels,
-                self.menu_footer(footer, toggle, len(labels), digits),
+                footer_text,
                 cursor=cursor,
                 offset=offset,
                 number_width=len(str(len(labels))) + 2 if numbered else 0,
@@ -488,12 +554,16 @@ class Screen:
             secondary = (
                 f"  {cancel}" if selected else paint("1;96", f"▸ {cancel}")
             )
+            footer_text = "←→ Choose  │  Enter Select  │  Esc Back  │  q Exit"
+            footer_rows = self.footer_row_count(footer_text)
             lines = self.details(details)
-            offset = self.scroll(-1, offset, lines, action_rows=1)
+            offset = self.scroll(
+                -1, offset, lines, action_rows=1, footer_rows=footer_rows
+            )
             self.display(
                 title,
                 lines,
-                "←→ Choose  │  Enter Select  │  Esc Back  │  q Exit",
+                footer_text,
                 offset=offset,
                 actions=f"{primary}    {secondary}",
             )
@@ -510,10 +580,15 @@ class Screen:
                 return True
             elif key in (ord("n"), ord("N")):
                 return False
-            offset = self.scroll(key, offset, lines, action_rows=1)
+            offset = self.scroll(
+                key, offset, lines, action_rows=1, footer_rows=footer_rows
+            )
 
-    def scroll(self, key, offset, lines, *, action_rows=0):
-        step = max(1, self.body_height(action_rows=action_rows))
+    def scroll(self, key, offset, lines, *, action_rows=0, footer_rows=1):
+        step = max(
+            1,
+            self.body_height(action_rows=action_rows, footer_rows=footer_rows),
+        )
         return max(
             0,
             min(
@@ -533,16 +608,23 @@ class Screen:
         layout = 0
         footer = "↑↓ Scroll  │  Enter / Esc Main menu  │  q Exit"
         while True:
+            footer_text = (
+                f"← {'AB'[layout]} →  │  {footer}"
+                if alternate is not None
+                else footer
+            )
+            footer_rows = self.footer_row_count(footer_text)
             lines = self.details(details)
             offset = self.scroll(
-                -1, len(lines) if offset is None else offset, lines
+                -1,
+                len(lines) if offset is None else offset,
+                lines,
+                footer_rows=footer_rows,
             )
             self.display(
                 title,
                 lines,
-                f"← {'AB'[layout]} →  │  {footer}"
-                if alternate is not None
-                else footer,
+                footer_text,
                 offset=offset,
             )
             key = self.key()
@@ -558,7 +640,7 @@ class Screen:
                 layout = 1 - layout
                 offset = 0
                 continue
-            offset = self.scroll(key, offset, lines)
+            offset = self.scroll(key, offset, lines, footer_rows=footer_rows)
 
     @staticmethod
     def views_footer(view_label, layout_label, extra_hints):
@@ -604,11 +686,18 @@ class Screen:
             if actions is not None:
                 raw = [*raw, ""]
             lines = self.details(raw)
-            offset = self.scroll(-1, offset, lines, action_rows=action_rows)
             footer = self.views_footer(
                 views[view_index],
                 layouts[layout_index] if layouts else "",
                 extra_hints,
+            )
+            footer_rows = self.footer_row_count(footer)
+            offset = self.scroll(
+                -1,
+                offset,
+                lines,
+                action_rows=action_rows,
+                footer_rows=footer_rows,
             )
             self.display(
                 title,
@@ -630,21 +719,25 @@ class Screen:
             if (next_view, next_layout) != (view_index, layout_index):
                 view_index, layout_index, offset = next_view, next_layout, 0
                 continue
-            offset = self.scroll(key, offset, lines, action_rows=action_rows)
+            offset = self.scroll(
+                key,
+                offset,
+                lines,
+                action_rows=action_rows,
+                footer_rows=footer_rows,
+            )
 
     def downloads(self, title, jobs, *, cancel=True):
         _, columns = self.window.getmaxyx()
         ordered = sorted(
             jobs, key=lambda job: (job.status is not None, job.process is None)
         )
-        lines = [
-            self.download_line(job, columns)
-            for job in ordered[: self.body_height()]
-        ]
-        done = sum(job.status is not None for job in jobs)
         footer = (
             "Esc Cancel download  │  Ctrl+C Exit" if cancel else "Ctrl+C Exit"
         )
+        height = self.body_height(footer_rows=self.footer_row_count(footer))
+        lines = [self.download_line(job, columns) for job in ordered[:height]]
+        done = sum(job.status is not None for job in jobs)
         self.display(f"{title}  {done}/{len(jobs)} finished", lines, footer)
         if self.key(0) in BACK and cancel:
             raise Back

@@ -12,6 +12,7 @@ from .screen import (
     chunks,
     cells_for,
     page_banner,
+    wrap_footer,
 )
 
 
@@ -151,8 +152,12 @@ def draw_page_frame(
             default_colors=(title_color, -1),
         )
 
-    footer_row = rows - 1
-    content_end = footer_row - (1 if event_line is not None else 0)
+    max_footer = max(
+        1, rows - len(headings) - (2 if event_line is not None else 1)
+    )
+    footer_lines = wrap_footer(footer, width)[:max_footer]
+    footer_start = rows - len(footer_lines)
+    content_end = footer_start - (1 if event_line is not None else 0)
     body_start = len(headings) + (1 if rows > 26 else 0)
     body_limit = max(0, content_end - body_start)
 
@@ -162,10 +167,11 @@ def draw_page_frame(
         if 0 <= row < content_end:
             screen.draw_row(row, next(wrap(line, width)))
 
-    if event_line is not None and 0 <= content_end < footer_row:
+    if event_line is not None and 0 <= content_end < footer_start:
         screen.draw_row(content_end, next(wrap(event_line, width)))
 
-    if visible_width(footer) > width:
-        footer = footer.replace("  │  ", " │ ")
-    screen.draw_row(footer_row, next(wrap(footer, width)), curses.A_DIM)
+    for offset_row, spans in enumerate(footer_lines):
+        target_row = footer_start + offset_row
+        if target_row < rows:
+            screen.draw_row(target_row, spans, curses.A_DIM)
     window.refresh()
