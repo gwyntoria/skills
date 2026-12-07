@@ -2,4 +2,4 @@ interface:
   display_name: "Final Check"
   short_description: "Fix and check changed Python, Shell, and Markdown files"
 policy:
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false
