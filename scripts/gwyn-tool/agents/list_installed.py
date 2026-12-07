@@ -27,6 +27,21 @@ def executable_entries(command, directories):
             yield entry, executable
 
 
+def installed_agents(commands=AGENTS):
+    cwd = os.getcwd()
+    directories = [
+        os.path.join(cwd, directory) for directory in os.get_exec_path()
+    ]
+    installed = set()
+    for command in commands:
+        try:
+            if next(executable_entries(command, directories), None) is not None:
+                installed.add(command)
+        except OSError:
+            continue
+    return installed
+
+
 def main(use_color=False):
     terminal = sys.stdout.isatty() and os.environ.get("TERM", "dumb") != "dumb"
     use_color = use_color or (terminal and "NO_COLOR" not in os.environ)

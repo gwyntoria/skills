@@ -596,18 +596,20 @@ class SkillInstall(Installation):
         )
         self.reset()
 
-    def global_default_targets(self):
-        defaults = set(self.session.manifest.skill_default_targets)
-        return {
-            index
-            for index, key in enumerate(("shared", "agy", "claude"))
-            if key in defaults
-        }
+    def default_targets(self):
+        if self.scope == "project":
+            keys = ("shared", "claude")
+            defaults = {"shared"} | agent_list.installed_agents(("claude",))
+        else:
+            keys = ("shared", "agy", "claude")
+            defaults = set(
+                self.session.manifest.skill_default_targets
+            ) | agent_list.installed_agents(("agy", "claude"))
+        return {index for index, key in enumerate(keys) if key in defaults}
 
     def reset(self):
         if self.scope == "project":
             self.repositories = set()
-            self.targets = {0}
         else:
             self.repositories = {
                 index
@@ -616,7 +618,7 @@ class SkillInstall(Installation):
                 )
                 if source.defaults
             }
-            self.targets = self.global_default_targets()
+        self.targets = self.default_targets()
         self.explicit = set()
         self.visited = set()
         self.selected = {}
@@ -1032,7 +1034,9 @@ class RuleInstall(Installation):
 
     def reset(self):
         self.explicit = set()
-        defaults = set(self.session.manifest.rule_default_targets)
+        defaults = set(
+            self.session.manifest.rule_default_targets
+        ) | agent_list.installed_agents(AGENTS)
         self.targets = {
             index for index, key in enumerate(AGENTS) if key in defaults
         }
@@ -1291,7 +1295,7 @@ class ContentRemoval:
         self.screen = session.screen
         self.kind = kind
         self.scope_index = SCOPES.index(initial_scope)
-        self.selected_locations = {"codex"}
+        self.selected_locations = set(AGENTS)
         self.scan_signature = None
         self.explicit = set()
 
