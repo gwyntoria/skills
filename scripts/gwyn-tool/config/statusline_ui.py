@@ -1,9 +1,10 @@
 """Matrix Workbench TUI for inspecting, installing, and uninstalling Agent statuslines."""
 
+import os
 import curses
 
 from content.paths import abbreviate_home
-from agents.list_installed import AGENTS
+from agents.list_installed import AGENTS, executable_entries
 from agents.statusline_settings import (
     STATUSLINE_AGENTS,
     PI_POWERLINE_PACKAGE,
@@ -170,6 +171,21 @@ def _uninstall_preview(status):
     return steps or ["Nothing to remove"]
 
 
+def _installed_statusline_agents():
+    cwd = os.getcwd()
+    directories = [
+        os.path.join(cwd, directory) for directory in os.get_exec_path()
+    ]
+    installed = set()
+    for agent in STATUSLINE_AGENTS:
+        try:
+            if next(executable_entries(agent, directories), None) is not None:
+                installed.add(agent)
+        except OSError:
+            continue
+    return installed
+
+
 class StatuslineInspector:
     """Matrix Workbench for Pi, Antigravity, and Claude statuslines."""
 
@@ -178,7 +194,7 @@ class StatuslineInspector:
         self.home = home
         self.root = root
         self.cursor = 0
-        self.selected = set(STATUSLINE_AGENTS)
+        self.selected = _installed_statusline_agents()
         self.show_previews = False
         self.statuses = {}
         self.last_event = paint("2", "Ready.")
