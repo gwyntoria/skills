@@ -12,7 +12,7 @@ from agents.statusline_settings import (
     uninstall_statusline,
 )
 
-from .screen import BACK, QUIT, ENTER, Quit, paint
+from .screen import BACK, QUIT, ENTER, Back, Quit, paint
 from .ui_helpers import pad_ansi, short_path, truncate_plain, draw_page_frame
 
 
@@ -180,7 +180,6 @@ class StatuslineInspector:
         self.cursor = 0
         self.selected = set(STATUSLINE_AGENTS)
         self.show_previews = False
-        self.pending_confirm = None  # None | (action, targets, custom_names)
         self.statuses = {}
         self.last_event = paint("2", "Ready.")
         self.refresh()
@@ -333,23 +332,9 @@ class StatuslineInspector:
             + "   "
             + paint("36", toggle_label)
         )
-        if self.pending_confirm is not None:
-            action, _, custom_names = self.pending_confirm
-            verb = "OVERWRITE" if action == "install" else "REMOVE"
-            lines.append(
-                paint(
-                    "1;33",
-                    f"⚠ Confirm {verb} custom statusline ({', '.join(custom_names)})? ",
-                )
-                + paint("1;32", "[y] Yes")
-                + "  "
-                + paint("2", "[n] Cancel")
-            )
         return lines
 
     def _footer(self):
-        if self.pending_confirm is not None:
-            return "y Confirm  │  n / Esc Cancel  │  q Exit"
         return (
             "↑↓ Row  │  Space Select  │  a/n All/None  │  "
             "1 Install  │  2 Uninstall  │  3/Tab Preview  │  r Refresh  │  Esc Back  │  q Exit"
@@ -412,11 +397,37 @@ class StatuslineInspector:
         )
         self.refresh()
 
+    def _build_plan(self, action, targets):
+        lines = []
+        preview_fn = (
+            _install_preview if action == "install" else _uninstall_preview
+        )
+        for agent in targets:
+            status = self.statuses[agent]
+            lines.append(
+                f"{paint('1', AGENTS[agent])}  {statusline_badge(status.state)}"
+            )
+            for step in preview_fn(status):
+                color = (
+                    "1;31"
+                    if status.state == "error"
+                    else "1;33"
+                    if step.startswith("⚠")
+                    else "2"
+                )
+                lines.append(f"  {paint(color, '· ' + step)}")
+        return lines
+
     def _trigger(self, action):
         targets = self.ordered_selected()
         if not targets:
             self.last_event = paint(
                 "33", "Select at least one agent with Space first."
+            )
+            return
+        if all(self.statuses[agent].state == "error" for agent in targets):
+            self.last_event = paint(
+                "1;31", f"✕ Cannot {action}: all selected agents have errors."
             )
             return
         if action == "uninstall":
@@ -431,26 +442,24 @@ class StatuslineInspector:
                     "2", "– Selected statusline(s) are not installed."
                 )
                 return
-        custom = [
-            AGENTS[agent]
-            for agent in targets
-            if self.statuses[agent].state == "custom"
-        ]
-        if custom:
-            self.pending_confirm = (action, targets, custom)
-            return
-        self._apply_batch(action, targets)
-
-    def _handle_confirm_key(self, key):
-        if key in (ord("y"), ord("Y"), *ENTER):
-            action, targets, _ = self.pending_confirm
-            self.pending_confirm = None
-            self._apply_batch(action, targets, force=True)
-        elif key in (ord("n"), ord("N"), *BACK):
-            self.pending_confirm = None
-            self.last_event = paint(
-                "2", "Cancelled action on custom statusline."
+        is_install = action == "install"
+        try:
+            confirmed = self.screen.confirm(
+                f"Execution plan / Statusline {action}",
+                self._build_plan(action, targets),
+                action="Install" if is_install else "Uninstall",
+                default=is_install,
+                destructive=not is_install,
             )
+        except Back:
+            confirmed = False
+        if not confirmed:
+            self.last_event = paint("2", f"Cancelled statusline {action}.")
+            return
+        has_custom = any(
+            self.statuses[agent].state == "custom" for agent in targets
+        )
+        self._apply_batch(action, targets, force=has_custom)
 
     def _handle_selection_key(self, key):
         if key in (curses.KEY_UP, ord("k")):
@@ -483,9 +492,6 @@ class StatuslineInspector:
             key = self.screen.key()
             if key in QUIT:
                 raise Quit
-            if self.pending_confirm is not None:
-                self._handle_confirm_key(key)
-                continue
             if key in BACK:
                 return
             if not self._handle_selection_key(key):
