@@ -1,14 +1,13 @@
 """Run confirmed installation and lifecycle operations."""
 
 import os
-import re
 import sys
 import json
 import shutil
 import subprocess
 from pathlib import Path
 
-from content.paths import SKILL_DIRECTORIES, display, safe_root
+from content.paths import safe_root
 from agents.list_installed import AGENTS, executable_entries
 from agents.statusline_settings import (
     BUNDLED_STATUSLINES,
@@ -78,11 +77,6 @@ def command_paths(agent):
 
 def cli_label(agent):
     return f"{AGENTS[agent]} CLI"
-
-
-def installed_skill_name(name):
-    # The skills installer normalizes catalog names when choosing directory names.
-    return re.sub(r"[^a-z0-9._]+", "-", name.lower()).strip(".-")[:255]
 
 
 class Execution:
@@ -204,72 +198,6 @@ class Execution:
         self.report(f"{cli_label(agent)}: {path}")
         if agent in ("pi", "agy"):
             self.command([path, "--version"], env=env)
-
-    def link_antigravity_skills(self, home, names):
-        safe_root(str(home), "HOME")
-        shared = home / SKILL_DIRECTORIES["codex"]
-        folder = home / SKILL_DIRECTORIES["agy"]
-        for path in (folder.parent.parent, folder.parent, folder):
-            if path.is_symlink():
-                note = (
-                    "skills already use Shared"
-                    if os.path.realpath(folder) == os.path.realpath(shared)
-                    else "retained existing directory link"
-                )
-                message = (
-                    f"Skipped Antigravity skill links: {note}: {display(path)}"
-                )
-                self.report(paint("1;33", message))
-                return {}, message
-        try:
-            folder.mkdir(parents=True, exist_ok=True)
-            directory_fd = os.open(
-                folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-            )
-        except OSError as error:
-            self.failed += 1
-            self.report(paint("1;31", f"FAIL Antigravity skill links: {error}"))
-            reason = f"Antigravity link failed: {error}"
-            return {name: ("failed", reason) for name in names}, ""
-        outcomes = {}
-        try:
-            for name in names:
-                linked = self.item(
-                    f"Link Antigravity skill: {name}",
-                    self.link_skill,
-                    shared / installed_skill_name(name),
-                    folder,
-                    directory_fd,
-                )
-                if linked:
-                    outcomes[name] = ("linked", "")
-                elif self.last_error is not None:
-                    outcomes[name] = (
-                        "failed",
-                        f"Antigravity link failed: {self.last_error}",
-                    )
-                else:
-                    outcomes[name] = (
-                        "skipped",
-                        "Antigravity link skipped: already exists",
-                    )
-        finally:
-            os.close(directory_fd)
-        return outcomes, ""
-
-    def link_skill(self, source, folder, directory_fd):
-        destination = folder / source.name
-        if not (source / "SKILL.md").is_file():
-            raise ValueError(f"Skill missing from Shared: {display(source)}")
-        try:
-            os.symlink(source, source.name, dir_fd=directory_fd)
-        except FileExistsError:
-            self.report(
-                paint("1;33", f"Skipped existing skill: {display(destination)}")
-            )
-            return False
-        self.report(f"Linked: {display(destination)} -> {display(source)}")
-        return True
 
     def statusline(self, spec, home, source):
         safe_root(str(home), "HOME")

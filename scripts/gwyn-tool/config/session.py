@@ -42,7 +42,6 @@ from .execution import (
     cli_label,
     command_paths,
     node_environment,
-    installed_skill_name,
 )
 from .selection import Selection
 from .statusline_ui import StatuslineInspector
@@ -623,15 +622,12 @@ class SkillInstall(Installation):
         self.visited = set()
         self.selected = {}
         self.errors = {}
-        self.antigravity_selected = False
-        self.link_antigravity = False
 
     def run(self):
         steps = (
             self.choose_repositories,
             self.choose_skills,
             self.choose_agents,
-            self.choose_antigravity_links,
             self.confirm,
         )
         if not self.skip_scope:
@@ -695,29 +691,10 @@ class SkillInstall(Installation):
             return False
         choices = {"codex": "Shared"}
         if self.scope == "global":
-            choices["agy"] = AGENTS["agy"]
+            choices["antigravity"] = AGENTS["agy"]
         choices["claude-code"] = AGENTS["claude"]
         self.agents = self.session.select_agents(
             f"{self.title} / Agents for skills", choices, self.targets
-        )
-        self.antigravity_selected = "agy" in self.agents
-        if self.antigravity_selected:
-            self.agents.remove("agy")
-            if "codex" not in self.agents:
-                self.agents.append("codex")
-
-    def choose_antigravity_links(self):
-        if not self.selected or not self.antigravity_selected:
-            self.link_antigravity = False
-            return False
-        self.link_antigravity = self.screen.confirm(
-            "Skill / Link to Antigravity",
-            [
-                f"Create individual links in {self.session.home / SKILL_DIRECTORIES['agy']}"
-            ],
-            action="Link skills",
-            cancel="Skip links",
-            default=self.link_antigravity,
         )
 
     def confirm(self):
@@ -749,13 +726,12 @@ class SkillInstall(Installation):
                         f"  Shared -> {root / '.agents/skills' / name}",
                     ]
                 )
+                if "antigravity" in self.agents:
+                    lines.append(
+                        f"  Antigravity -> {home / SKILL_DIRECTORIES['agy'] / name}"
+                    )
                 if "claude-code" in self.agents:
                     lines.append(f"  Claude -> {claude / 'skills' / name}")
-                if self.link_antigravity:
-                    directory = installed_skill_name(name)
-                    link = home / SKILL_DIRECTORIES["agy"] / directory
-                    target = home / SKILL_DIRECTORIES["codex"] / directory
-                    lines.append(f"  Antigravity link: {link} -> {target}")
         if self.screen.confirm(
             "Execution plan / Skill install",
             lines,
@@ -859,56 +835,47 @@ class SkillInstall(Installation):
             for repository, names in recovered_selected.items():
                 retry_selected[repository] = names
 
-        link_notice = ""
         if retry_selected:
             execution = Execution(self.screen, self.session.work)
             execution.title = f"Skill / Retry results (#{retry_round})"
             with redirect_stdout(execution), redirect_stderr(execution):
                 try:
-                    repo_outcomes, link_outcomes, link_notice = (
-                        self.install_selected(execution, retry_selected)
+                    repo_outcomes = self.install_selected(
+                        execution, retry_selected
                     )
                 except ACTION_ERRORS as error:
                     reason = str(error) or "retry failed"
                     repo_outcomes = {
                         repo: (False, reason) for repo in retry_selected
                     }
-                    link_outcomes = {}
             for repository, names in retry_selected.items():
                 retried_repos[repository] = self.repo_result(
-                    repository, names, repo_outcomes[repository], link_outcomes
+                    repository, names, repo_outcomes[repository]
                 )
 
         if not retried_repos:
             return report
-        return finalize_retry_report(
-            report, retried_repos, retry_round, link_notice
-        )
+        return finalize_retry_report(report, retried_repos, retry_round)
 
     def target_labels(self):
         labels = []
         if "codex" in self.agents:
             labels.append("Shared")
+        if "antigravity" in self.agents:
+            labels.append("Antigravity")
         if "claude-code" in self.agents:
             labels.append("Claude Code")
-        if self.link_antigravity:
-            labels.append("Antigravity")
         return tuple(labels)
 
-    def repo_result(self, repository, names, outcome, link_outcomes):
+    def repo_result(self, repository, names, outcome):
         installed, reason = outcome
-        if not installed:
-            skills = tuple(ItemOutcome(name, False, reason) for name in names)
-        else:
-            skills = tuple(
-                self.skill_outcome(name, link_outcomes.get(name))
-                for name in names
-            )
+        skills = tuple(
+            ItemOutcome(name, installed, "" if installed else reason)
+            for name in names
+        )
         return GroupResult(repository, skills)
 
-    def build_report(
-        self, catalog_errors, repo_outcomes, link_outcomes, notice
-    ):
+    def build_report(self, catalog_errors, repo_outcomes):
         repos = []
         ordered = dict.fromkeys(
             (
@@ -935,25 +902,12 @@ class SkillInstall(Installation):
                     repository,
                     self.selected[repository],
                     repo_outcomes[repository],
-                    link_outcomes,
                 )
             )
         return InstallReport(
             subtitle=f"{self.scope.title()} · {', '.join(self.target_labels())}",
             groups=tuple(repos),
-            notice=notice,
         )
-
-    @staticmethod
-    def skill_outcome(name, link_outcome):
-        if link_outcome is None:
-            return ItemOutcome(name, True)
-        status, detail = link_outcome
-        if status == "failed":
-            return ItemOutcome(name, False, detail)
-        if status == "skipped":
-            return ItemOutcome(name, True, detail)
-        return ItemOutcome(name, True)
 
     def install_selected(self, execution, selected_by_repo):
         if self.scope == "project" and self.session.project == Path("/"):
@@ -965,7 +919,6 @@ class SkillInstall(Installation):
             env.setdefault("FORCE_COLOR", "1")
         npx = require("npx", env)
         scope = ["--global"] if self.scope == "global" else []
-        linked_names = []
         repo_outcomes = {}
         for repository, names in selected_by_repo.items():
             spec = self.session.manifest.skill_source(repository)
@@ -997,19 +950,12 @@ class SkillInstall(Installation):
             )
             if installed:
                 repo_outcomes[repository] = (True, "")
-                if self.link_antigravity:
-                    linked_names.extend(names)
             else:
                 reason = extract_error_reason(
                     execution.last_error, execution.lines[start:]
                 )
                 repo_outcomes[repository] = (False, reason)
-        link_outcomes, notice = ({}, "")
-        if linked_names:
-            link_outcomes, notice = execution.link_antigravity_skills(
-                self.session.home, dict.fromkeys(linked_names)
-            )
-        return repo_outcomes, link_outcomes, notice
+        return repo_outcomes
 
     def apply(self, execution):
         catalog_errors = {}
@@ -1017,12 +963,8 @@ class SkillInstall(Installation):
             execution.failed += 1
             execution.report(f"Unavailable: {message}")
             catalog_errors[spec[2]] = message.removeprefix(f"{spec[1]}: ")
-        repo_outcomes, link_outcomes, notice = self.install_selected(
-            execution, self.selected
-        )
-        return self.build_report(
-            catalog_errors, repo_outcomes, link_outcomes, notice
-        )
+        repo_outcomes = self.install_selected(execution, self.selected)
+        return self.build_report(catalog_errors, repo_outcomes)
 
 
 class RuleInstall(Installation):
