@@ -52,6 +52,7 @@ from .execution import (
     installed_skill_name,
 )
 from .selection import Selection
+from .statusline_ui import StatuslineInspector
 
 
 WAZA_CATALOG = ("rules-waza", "Rules / Waza", "", "")
@@ -115,11 +116,12 @@ class Session:
             lambda: self.content("Skill"),
             lambda: self.content("Rule"),
             self.agent,
+            self.statusline,
         )
         while True:
             try:
                 index = self.screen.home(self.version)
-                if index == 3:
+                if index == len(actions):
                     break
                 actions[index]()
             except Quit:
@@ -190,6 +192,9 @@ class Session:
             except Back:
                 continue
             return
+
+    def statusline(self):
+        StatuslineInspector(self.screen, self.home, self.root).run()
 
     def agent_action(self, action):
         if action == 3:

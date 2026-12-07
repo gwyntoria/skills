@@ -58,6 +58,7 @@ HOME_ITEMS = (
     ("\U000f03ec  Skill", "Install, remove or list skills"),
     ("\U000f0b8a  Rule", "Install, remove or list rules"),
     ("\U000f0493  Agent", "Install, clean up, uninstall or list agents"),
+    ("\U000f06a9  Statusline", "Install or uninstall agent statuslines"),
     ("\U000f081c  Exit", "Return to the shell"),
 )
 
