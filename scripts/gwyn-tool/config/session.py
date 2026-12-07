@@ -15,6 +15,7 @@ from agents.lifecycle import Lifecycle
 from content.manifest import load_catalog_manifest
 from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
+from .hubs import ContentDeck, AgentWorkbench
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
@@ -160,45 +161,10 @@ class Session:
         )
 
     def content(self, kind):
-        name = kind.lower()
-        options = [
-            ("Install", f"Add {name}s"),
-            ("Remove", f"Remove installed {name}s"),
-            ("List", f"Browse installed or available {name}s"),
-            ("Back", "Return to the main menu"),
-        ]
-        action = 0
-        while True:
-            action = self.screen.choose(kind, options, action)
-            if action == 3:
-                return
-            try:
-                (self.install_content, self.remove_content, self.list_content)[
-                    action
-                ](kind)
-            except Back:
-                continue
-            return
+        ContentDeck(self, kind).run()
 
     def agent(self):
-        selected = 0
-        while True:
-            selected = self.screen.choose(
-                "Agent",
-                [
-                    ("Install", "Install agent CLIs"),
-                    ("Cleanup", "Remove selected agent data"),
-                    ("Uninstall", "Remove agent CLIs and selected data"),
-                    ("List", "Show installed agents"),
-                    ("Back", "Return to the main menu"),
-                ],
-                selected,
-            )
-            try:
-                self.agent_action(selected)
-            except Back:
-                continue
-            return
+        AgentWorkbench(self).run()
 
     def statusline(self):
         StatuslineInspector(self.screen, self.home, self.root).run()
@@ -299,7 +265,7 @@ class Session:
             )
         ]
 
-    def install_agents(self):
+    def install_agents(self, preselected=None):
         selected = set()
         labels = {
             "codex": "Codex",
@@ -308,7 +274,11 @@ class Session:
             "claude": "Claude Code (with statusline)",
         }
         while True:
-            agents = self.select_agents("Agent / Install", labels, selected)
+            agents = (
+                list(preselected)
+                if preselected is not None
+                else self.select_agents("Agent / Install", labels, selected)
+            )
             if not agents:
                 return
             try:
@@ -330,6 +300,8 @@ class Session:
                     default=True,
                 )
             except Back:
+                if preselected is not None:
+                    raise
                 continue
             if confirmed:
                 self.apply_agent_install(agents)
@@ -411,8 +383,12 @@ class Session:
             "Agent / Install results", report, retry_agents
         )
 
-    def agent_lifecycle(self, action):
-        selected = self.select_agents(f"Agent / {action}", AGENTS, set())
+    def agent_lifecycle(self, action, preselected=None):
+        selected = (
+            list(preselected)
+            if preselected is not None
+            else self.select_agents(f"Agent / {action}", AGENTS, set())
+        )
         if not selected:
             return
 
@@ -442,12 +418,38 @@ class Session:
 
         self.perform(f"Agent / {action} results", apply)
 
-    def install_content(self, kind):
+    def install_content(
+        self, kind, *, initial_scope="global", skip_scope=False
+    ):
         if kind == "Skill":
-            workflow = SkillInstall(self)
+            workflow = SkillInstall(
+                self, initial_scope=initial_scope, skip_scope=skip_scope
+            )
         else:
-            workflow = RuleInstall(self)
+            workflow = RuleInstall(
+                self, initial_scope=initial_scope, skip_scope=skip_scope
+            )
         workflow.run()
+
+    def list_local_scope(self, kind, scope_name):
+        selected = []
+        if kind == "Skill" or scope_name == "global":
+            choices = dict(AGENTS)
+            if scope_name == "project":
+                choices.pop("agy")
+            if kind == "Skill":
+                choices = {"shared": "Shared", **choices}
+            selected_indices = (
+                set(range(len(choices))) if scope_name == "global" else {0}
+            )
+            selected = self.select_agents(
+                f"{kind} / List / {scope_name.title()}",
+                choices,
+                selected_indices,
+            )
+            if not selected:
+                raise Back
+        self.list_local(kind, scope_name, selected)
 
     def list_content(self, kind):
         def mode():
@@ -548,16 +550,19 @@ class Session:
         lines.extend(paint("33", error) for _, error in errors.values())
         self.page(f"{kind} / List / Remote", lines, failed=bool(errors))
 
-    def remove_content(self, kind):
-        workflow = ContentRemoval(self, kind)
-        choose_steps(
-            (
+    def remove_content(self, kind, *, initial_scope="global", skip_scope=False):
+        workflow = ContentRemoval(self, kind, initial_scope=initial_scope)
+        steps = (
+            (workflow.locations, workflow.choose_targets, workflow.confirm)
+            if skip_scope
+            else (
                 workflow.choose_scope,
                 workflow.locations,
                 workflow.choose_targets,
                 workflow.confirm,
             )
         )
+        choose_steps(steps)
 
 
 def flag(value):
@@ -565,18 +570,19 @@ def flag(value):
 
 
 class Installation:
-    def __init__(self, session):
+    def __init__(self, session, *, initial_scope="global", skip_scope=False):
         self.session = session
         self.screen = session.screen
-        self.scope_index = 0
-        self.scope = "global"
+        self.scope = initial_scope
+        self.scope_index = SCOPES.index(initial_scope)
+        self.skip_scope = skip_scope
 
     def choose_scope(self):
         index = self.session.scope("Install / Choose scope", self.scope_index)
         if index != self.scope_index:
-            self.reset()
             self.scope_index = index
             self.scope = SCOPES[index]
+            self.reset()
 
     @property
     def title(self):
@@ -584,8 +590,10 @@ class Installation:
 
 
 class SkillInstall(Installation):
-    def __init__(self, session):
-        super().__init__(session)
+    def __init__(self, session, *, initial_scope="global", skip_scope=False):
+        super().__init__(
+            session, initial_scope=initial_scope, skip_scope=skip_scope
+        )
         self.reset()
 
     def global_default_targets(self):
@@ -597,12 +605,18 @@ class SkillInstall(Installation):
         }
 
     def reset(self):
-        self.repositories = {
-            index
-            for index, source in enumerate(self.session.manifest.skill_sources)
-            if source.defaults
-        }
-        self.targets = self.global_default_targets()
+        if self.scope == "project":
+            self.repositories = set()
+            self.targets = {0}
+        else:
+            self.repositories = {
+                index
+                for index, source in enumerate(
+                    self.session.manifest.skill_sources
+                )
+                if source.defaults
+            }
+            self.targets = self.global_default_targets()
         self.explicit = set()
         self.visited = set()
         self.selected = {}
@@ -611,26 +625,16 @@ class SkillInstall(Installation):
         self.link_antigravity = False
 
     def run(self):
-        choose_steps(
-            (
-                self.choose_scope,
-                self.choose_repositories,
-                self.choose_skills,
-                self.choose_agents,
-                self.choose_antigravity_links,
-                self.confirm,
-            )
+        steps = (
+            self.choose_repositories,
+            self.choose_skills,
+            self.choose_agents,
+            self.choose_antigravity_links,
+            self.confirm,
         )
-
-    def choose_scope(self):
-        previous = self.scope
-        super().choose_scope()
-        if previous != self.scope:
-            if self.scope == "project":
-                self.repositories.clear()
-                self.targets = {0}
-            else:
-                self.targets = self.global_default_targets()
+        if not self.skip_scope:
+            steps = (self.choose_scope, *steps)
+        choose_steps(steps)
 
     def choose_repositories(self):
         self.screen.multi(
@@ -1020,8 +1024,10 @@ class SkillInstall(Installation):
 
 
 class RuleInstall(Installation):
-    def __init__(self, session):
-        super().__init__(session)
+    def __init__(self, session, *, initial_scope="global", skip_scope=False):
+        super().__init__(
+            session, initial_scope=initial_scope, skip_scope=skip_scope
+        )
         self.reset()
 
     def reset(self):
@@ -1033,14 +1039,14 @@ class RuleInstall(Installation):
         self.visited = False
 
     def run(self):
-        choose_steps(
-            (
-                self.choose_scope,
-                self.choose_rules,
-                self.choose_agents,
-                self.confirm,
-            )
+        steps = (
+            self.choose_rules,
+            self.choose_agents,
+            self.confirm,
         )
+        if not self.skip_scope:
+            steps = (self.choose_scope, *steps)
+        choose_steps(steps)
 
     def choose_rules(self):
         title = f"{self.title} / Rule catalogs"
@@ -1280,11 +1286,11 @@ class RuleInstall(Installation):
 
 
 class ContentRemoval:
-    def __init__(self, session, kind):
+    def __init__(self, session, kind, *, initial_scope="global"):
         self.session = session
         self.screen = session.screen
         self.kind = kind
-        self.scope_index = 0
+        self.scope_index = SCOPES.index(initial_scope)
         self.selected_locations = {"codex"}
         self.scan_signature = None
         self.explicit = set()
