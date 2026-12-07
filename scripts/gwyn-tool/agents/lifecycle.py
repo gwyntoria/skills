@@ -33,6 +33,12 @@ NPM_PACKAGES = {
 }
 BREW_PREFIXES = ("/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew")
 SESSION_UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+CODEX_SESSION_FILE = re.compile(
+    rf"rollout-\d{{4}}-\d\d-\d\dT\d\d-\d\d-\d\d-({SESSION_UUID})\.jsonl(?:\.zst)?"
+)
+PI_SESSION_FILE = re.compile(
+    r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-\d{3}Z_[A-Za-z0-9._-]+\.jsonl"
+)
 UNINSTALL_GUIDE = {
     "codex": "https://developers.openai.com/codex/cli",
     "claude": "https://code.claude.com/docs/en/setup#uninstall-claude-code",
@@ -91,6 +97,14 @@ def unused_claude_version(path):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 1 and not result.stdout and not result.stderr
+
+
+def session_file_matches(root, pattern):
+    for directory, _, names in os.walk(root):
+        for name in names:
+            match = pattern.fullmatch(name)
+            if match and is_file(info(join(directory, name))):
+                yield match
 
 
 class Lifecycle:
@@ -976,9 +990,11 @@ class Lifecycle:
             return sorted(os.listdir(root))
         return ()
 
-    def add_session_cleanup(self, label, steps):
+    def add_session_cleanup(self, label, steps, *, session_count):
         if not steps:
             return
+
+        unit = "session" if session_count == 1 else "sessions"
 
         def check():
             for step in steps:
@@ -992,7 +1008,7 @@ class Lifecycle:
 
         self.optional.append(
             Step(
-                f"{label} ({len(steps)} paths)",
+                f"{label} ({session_count} {unit})",
                 check,
                 apply,
                 details=tuple(step.description for step in steps),
@@ -1001,6 +1017,7 @@ class Lifecycle:
 
     def claude_session_cleanup(self):
         steps = []
+        count = 0
         projects = join(self.configured, "projects")
         for project in self.session_entries(projects):
             directory = join(projects, project)
@@ -1014,11 +1031,14 @@ class Lifecycle:
                 if step is None:
                     continue
                 steps.append(step)
+                count += 1
                 for kind in ("subagents", "tool-results", "mcp-tasks"):
                     path = join(directory, name.removesuffix(".jsonl"), kind)
                     if is_dir(info(path)):
                         self.add(steps, path, "Delete session data", True)
-        self.add_session_cleanup("Delete local Claude Code sessions", steps)
+        self.add_session_cleanup(
+            "Delete local Claude Code sessions", steps, session_count=count
+        )
 
     def pi_session_cleanup(self):
         default = join(self.configured, "sessions")
@@ -1040,16 +1060,23 @@ class Lifecycle:
         for directory in workspaces if active == default else (active,):
             if is_dir(info(directory)):
                 self.custom_pi_sessions(directory, unarchived)
-        self.add_session_cleanup("Delete unarchived Pi sessions", unarchived)
+        self.add_session_cleanup(
+            "Delete unarchived Pi sessions",
+            unarchived,
+            session_count=len(unarchived),
+        )
 
         archived = []
+        archive_step = None
         archive = join(self.configured, "sessions-archive")
         if (
             is_dir(info(archive))
             and active != archive
             and not within(archive, active)
         ):
-            self.add(archived, archive, "Delete session archive", True)
+            archive_step = self.user.removal(
+                archive, "Delete session archive", True
+            )
         for directory in dict.fromkeys([*workspaces, active]):
             path = join(directory, "archived")
             if (
@@ -1058,12 +1085,22 @@ class Lifecycle:
                 and is_dir(info(path))
             ):
                 self.custom_pi_sessions(path, archived)
-        self.add_session_cleanup("Delete archived Pi sessions", archived)
+        count = len(archived)
+        if archive_step:
+            archived.insert(0, archive_step)
+            count += sum(
+                1 for _ in session_file_matches(archive, PI_SESSION_FILE)
+            )
+        self.add_session_cleanup(
+            "Delete archived Pi sessions", archived, session_count=count
+        )
 
     def agy_conversation_steps(self, base, steps):
+        session_ids = set()
         conversations = join(base, "conversations")
         for name in self.session_entries(conversations):
-            if not re.fullmatch(SESSION_UUID + r"\.(?:db|pb)", name):
+            match = re.fullmatch(rf"({SESSION_UUID})\.(?:db|pb)", name)
+            if not match:
                 continue
             path = join(conversations, name)
             if not is_file(info(path)):
@@ -1072,11 +1109,13 @@ class Lifecycle:
             if step is None:
                 continue
             steps.append(step)
+            session_ids.add(match[1])
             if name.endswith(".db"):
                 for suffix in ("-wal", "-shm", "-journal"):
                     sidecar = path + suffix
                     if is_file(info(sidecar)):
                         self.add(steps, sidecar, "Delete SQLite sidecar")
+        return len(session_ids)
 
     def agy_brain_steps(self, base, steps):
         brain = join(base, "brain")
@@ -1096,9 +1135,9 @@ class Lifecycle:
             ),
         ):
             steps = []
-            self.agy_conversation_steps(base, steps)
+            count = self.agy_conversation_steps(base, steps)
             self.agy_brain_steps(base, steps)
-            self.add_session_cleanup(label, steps)
+            self.add_session_cleanup(label, steps, session_count=count)
 
     def codex_session_cleanup(self):
         for directory, label in (
@@ -1106,8 +1145,21 @@ class Lifecycle:
             ("archived_sessions", "Delete archived Codex sessions"),
         ):
             path = join(self.configured, directory)
-            if is_dir(info(path)):
-                self.add(self.optional, path, label, recursive=True)
+            if not is_dir(info(path)):
+                continue
+            step = self.user.removal(path, label, recursive=True)
+            if step is None:
+                continue
+            session_ids = {
+                match[1]
+                for match in session_file_matches(path, CODEX_SESSION_FILE)
+            }
+            count = len(session_ids)
+            unit = "session" if count == 1 else "sessions"
+            step.description = (
+                f"{label} ({count} {unit}) {show_removed_path(path)}"
+            )
+            self.optional.append(step)
 
     def collect_cleanup(self, executable, managed):
         if not self.uninstall and self.agent in ("codex", "pi"):
