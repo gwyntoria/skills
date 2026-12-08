@@ -115,7 +115,9 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 ## Rules
 
-`gwyn tool` 可选装本仓库的[代码注释规则](rules/code-comments.md)和 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
+| 规则 | 说明 |
+| --- | --- |
+| [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
 
 ## Scripts
 
@@ -127,8 +129,11 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | [`gwyn.sh`](scripts/gwyn.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `tool` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
 | [`claude-code.sh`](scripts/statusline/claude-code.sh) | Claude Code | 状态栏脚本 |
 | [`antigravity.py`](scripts/statusline/antigravity.py) | Antigravity CLI (`agy`) | Powerline 风格状态栏脚本（Catppuccin Mocha 配色，需 Nerd Font）。 |
+| [`pi.ts`](scripts/statusline/pi.ts) | Pi Coding Agent | 同 Antigravity 一样的 UI |
 
-### gwyn tool
+### GWYN TOOL
+
+![gwyn tool](./assets/gwyn-tool.png)
 
 `gwyn tool` 用于管理我个人常用的 Skills、Rules 和 Agent。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
 
@@ -140,11 +145,9 @@ curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/sc
 
 安装后，运行 `gwyn tool` 打开配置菜单，运行 `gwyn update` 更新启动器，直接运行 `gwyn` 更新已安装的 Skills、受支持的 Agent、Homebrew 和 npm 全局包。
 
-![gwyn 配置菜单](./assets/gwyn-tool.png)
+### Mac 或 Ubuntu 下可直接运行的脚本
 
-### Mac 或 Ubuntu 下直接运行
-
-可在交互终端执行如下命令打开 Ubuntu 和 Agent 配置菜单：
+可在交互终端执行如下命令打开 Ubuntu 和 Gwyn Tool 配置菜单：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/scripts/setup-ubuntu.sh | bash
