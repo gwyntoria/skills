@@ -78,7 +78,7 @@
       },
       "gwyntoria": {
         "repository": "gwyntoria/skills",
-        "defaults": []
+        "defaults": ["writing-style"]
       }
     }
   }
