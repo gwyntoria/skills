@@ -135,8 +135,8 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 <table>
   <tr>
-    <td><img src="assets/gwyn-tool.png" alt="gwyn-tool" width="90%"></td>
-    <td><img src="assets/gwyn-tool-skill.png" alt="gwyn-tool-skill" width="90%"></td>
+    <td><img src="assets/gwyn-tool.png" alt="gwyn-tool" ></td>
+    <td><img src="assets/gwyn-tool-skill.png" alt="gwyn-tool-skill" ></td>
   </tr>
 </table>
 
