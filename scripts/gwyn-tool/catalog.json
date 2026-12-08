@@ -5,7 +5,16 @@
       {
         "repository": "tw93/waza",
         "kind": "github_archive",
-        "defaults": ["think", "hunt", "read", "learn", "ui"]
+        "defaults": [
+          "think",
+          "ui",
+          "hunt",
+          "check",
+          "read",
+          "write",
+          "learn",
+          "health"
+        ]
       },
       {
         "repository": "tw93/kami",
