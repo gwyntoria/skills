@@ -27,12 +27,12 @@ usage() {
     printf 'Usage: %s [upgrade | install | update | tool | help]\n' "$PROGRAM_NAME"
     printf '\n'
     printf 'Arguments:\n'
-    printf '  upgrade   Update Skills, Agents, Homebrew and npm global packages (default)\n'
+    printf '  upgrade   Update Skills, Agents and Homebrew packages (default)\n'
     printf '  install   Download gwyn.sh from GitHub main and install it to ~/.local/bin/gwyn\n'
     printf '  update    Alias for install\n'
     printf '  tool      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
     printf '  help      Show this help message\n'
-    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI, Homebrew and npm global packages, including supported Agent plugins and extensions.\n'
+    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI and Homebrew packages, including supported Agent plugins and extensions.\n'
     printf 'Updates run directly from the installed script.\n'
 }
 
@@ -698,14 +698,13 @@ run_agents() {
     draw_progress "$TASK_CURRENT" "$TASK_TOTAL" Agents "$group_status"
 }
 
-# 外层固定四个任务；Agent 明细独立于外层计数。
+# 外层固定三个任务；Agent 明细独立于外层计数。
 run_tasks() {
     TASK_CURRENT=0
-    TASK_TOTAL=4
+    TASK_TOTAL=3
     run_update Skills npx npx skills update -g -y
     run_agents
     run_update 'Homebrew Packages' brew brew upgrade --no-ask
-    run_update 'npm Global Packages' npm npm update -g
 }
 
 # 把 RESULTS 渲染成尾部汇总。
