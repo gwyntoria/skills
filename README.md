@@ -24,7 +24,7 @@
 | [`scan-codebase`](skills/work/scan-codebase/SKILL.md) | 阅读实现代码前，先从 Git 历史判断仓库阶段与风险区域 | 当前阶段判断、风险地图和代码阅读顺序 |
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 代码运行流程、关键概念、文件地图和注意事项 |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 带来源引用和置信度分级的调查结果，区分证据、推断和未知 |
-| [`final-check`](skills/work/final-check/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件和代码注释 | 按文件类型运行格式修正和静态检查，并检查脚注、图片路径和注释 |
+| [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查，并检查 Markdown 脚注和图片路径 |
 
 ### writing
 
@@ -115,7 +115,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 ## Rules
 
-目前 `gwyn tool` 中安装的规则来自 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
+`gwyn tool` 可选装本仓库的[代码注释规则](rules/code-comments.md)和 [Waza 的规则](https://github.com/tw93/Waza/tree/main/rules)。
 
 ## Scripts
 

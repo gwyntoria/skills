@@ -1,14 +1,11 @@
 ---
-name: final-check
+name: check-format
 description: >
-  Runs formatting, linting, and manual verification on modified Python, Shell, or Markdown files as the final step of a task.
-  Not for pure Q&A, code explanation, or quick one-off snippets.
-  When to use: 代码检查, 格式化, 规范检查, 收尾检查, 跑一下 lint, 看看格式对不对, final check, format code, run linter, check markdown, verify shell script.
-  Dispatch intent: Post-edit quality gate, syntax/style verification, Python/Shell/Markdown file modification cleanup.
+  Formats and lints changed Python, Shell, and Markdown files, and checks Markdown references and images.
 disable-model-invocation: true
 ---
 
-# Check Changed Files
+# Check Format
 
 ## Run the checks
 
@@ -36,23 +33,12 @@ The scripts modify the specified files in place. A nonzero exit means a file or 
 - End the note with a `## References` section. Order entries by citation number using `1. [^1]: Author, [Title](URL), year.` for the first entry. Add a short description when useful.
 - Store note images at `./assets/<note-stem>/<image-name>.png` relative to the note, where `<note-stem>` is the filename without `.md`. Use that relative path in the Markdown image link and confirm it resolves to the image. If you move an image to fix its path, update affected links.
 
-## Check code comments
-
-Keep comments whose removal would cost maintainers information. Review comments affected by your edit against the current code and apply these checks.
-
-- Explain decisions, business rules, and historical compatibility reasons that the code alone cannot reveal. Keep concurrency, timing, and performance constraints that maintainers must preserve.
-- Document public contracts, errors or exceptions, and boundary conditions that callers rely on. Keep each contract in one authoritative location unless the project requires duplication.
-- Explain complex algorithms and cite relevant sources when they help readers understand or verify the implementation.
-- Update comments affected by behavior changes. Prefer clear names and structure for operations that can explain themselves. Remove comments that repeat the code and commented-out implementations within the task's scope.
-- Make `TODO` and `FIXME` comments state the unresolved problem and link to an issue when available.
-- Follow the project's comment style and language. Otherwise use the language's standard documentation format and the user's requested language, defaulting to English.
-
 ## Sign-off
 
 Include `status`, `scope`, and `verification` in the final reply's verification section, in that order. When `/check` is also active, put these lines under its `verification` field.
 
 ```text
-status: final-check blocked — markdownlint-cli2 is missing
+status: check-format blocked — markdownlint-cli2 is missing
 scope: 1 file — README.md
 verification:
 - bash "$skill_dir/scripts/check-markdown.sh" -- "README.md" → exit 1

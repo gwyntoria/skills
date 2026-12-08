@@ -52,7 +52,7 @@
       {
         "repository": "gwyntoria/skills",
         "kind": "github_archive",
-        "defaults": ["how", "why", "final-check", "maintain-changelog"]
+        "defaults": ["how", "why", "check-format", "maintain-changelog"]
       },
       {
         "repository": "titanwings/distilly",
