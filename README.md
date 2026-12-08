@@ -133,7 +133,12 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 ### GWYN TOOL
 
-![gwyn tool](./assets/gwyn-tool.png)
+<table>
+  <tr>
+    <td><img src="assets/gwyn-tool.png" alt="gwyn-tool" width="90%"></td>
+    <td><img src="assets/gwyn-tool-skill.png" alt="gwyn-tool-skill" width="90%"></td>
+  </tr>
+</table>
 
 `gwyn tool` 用于管理我个人常用的 Skills、Rules 和 Agent。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
 
