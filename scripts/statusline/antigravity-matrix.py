@@ -423,7 +423,16 @@ def build_agent_lines(payload: dict, model: dict) -> tuple[str, str]:
             state.lower(), (C_PURPLE, "●", state)
         )
 
-    line2 = f"{fg(state_rgb)}{BOLD}{dot} {state_label}{RESET}"
+    raw_mode = payload.get("cycle_mode")
+    mode = (
+        raw_mode.strip()
+        if isinstance(raw_mode, str) and raw_mode.strip()
+        else "default"
+    )
+    mode_rgb = MODE_COLORS.get(mode.lower(), C_PURPLE)
+    mode_part = f"{fg(C_MUTED)}mode:{RESET}{fg(mode_rgb)}{BOLD}{mode}{RESET}"
+
+    state_part = f"{fg(state_rgb)}{BOLD}{dot} {state_label}{RESET}"
 
     subagents = payload.get("subagents")
     if isinstance(subagents, list):
@@ -434,20 +443,17 @@ def build_agent_lines(payload: dict, model: dict) -> tuple[str, str]:
             and str(item.get("status") or "").strip().lower() == "running"
         )
         if running > 0:
-            line2 += f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{running} sub{RESET}"
+            state_part += (
+                f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{running} sub{RESET}"
+            )
 
     task_count = to_non_negative_int(payload.get("task_count"))
     if task_count > 0:
-        line2 += f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{task_count} bg{RESET}"
+        state_part += (
+            f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{task_count} bg{RESET}"
+        )
 
-    raw_mode = payload.get("cycle_mode")
-    mode = (
-        raw_mode.strip()
-        if isinstance(raw_mode, str) and raw_mode.strip()
-        else "default"
-    )
-    mode_rgb = MODE_COLORS.get(mode.lower(), C_PURPLE)
-    line2 += f"  {fg(C_MUTED)}mode:{RESET}{fg(mode_rgb)}{BOLD}{mode}{RESET}"
+    line2 = f"{mode_part}  {state_part}"
     return line1, line2
 
 

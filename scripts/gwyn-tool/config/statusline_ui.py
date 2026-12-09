@@ -59,9 +59,9 @@ VARIANT_PREVIEWS = {
         + paint("32", "⎇ main +2 ~3")
         + paint("2", "        │"),
         paint("2", "│ ")
-        + paint("1;33", "● tool · 2 sub")
-        + paint("2", " mode:")
+        + paint("2", "mode:")
         + paint("33", "auto")
+        + paint("1;33", " ● tool · 2 sub")
         + paint("2", " │ ")
         + paint("33", "▓▓▓▓▓░░░ 68%")
         + paint("2", " │ ")
