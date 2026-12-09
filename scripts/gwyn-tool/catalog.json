@@ -3,6 +3,11 @@
     "default_targets": ["shared"],
     "sources": [
       {
+        "repository": "gwyntoria/skills",
+        "kind": "github_archive",
+        "defaults": ["how", "why", "check-format", "maintain-changelog"]
+      },
+      {
         "repository": "tw93/waza",
         "kind": "github_archive",
         "defaults": [
@@ -57,11 +62,6 @@
         "kind": "static_list",
         "items": ["show-me"],
         "defaults": ["show-me"]
-      },
-      {
-        "repository": "gwyntoria/skills",
-        "kind": "github_archive",
-        "defaults": ["how", "why", "check-format", "maintain-changelog"]
       },
       {
         "repository": "titanwings/distilly",

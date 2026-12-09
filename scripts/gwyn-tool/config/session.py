@@ -1014,9 +1014,9 @@ class RuleInstall(Installation):
                 raise Back
         self.waza = data.get(WAZA_CATALOG, ([], None))[1]
         groups = {}
+        groups["Gwyntoria"] = data[BUNDLED_RULES][0]
         if self.waza:
             groups["Waza"] = data[WAZA_CATALOG][0]
-        groups["Gwyntoria"] = data[BUNDLED_RULES][0]
         if self.scope == "global" and not self.visited:
             waza_defaults = self.session.manifest.waza_defaults
             gwyntoria_defaults = self.session.manifest.gwyntoria_defaults
