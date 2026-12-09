@@ -118,7 +118,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | 规则 | 说明 |
 | --- | --- |
 | [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
-| [`writing-style.md`](rules/writing-style.md) | 高信息密度、证据优先的行文规范 |
+| [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
 
 ## Scripts
 
