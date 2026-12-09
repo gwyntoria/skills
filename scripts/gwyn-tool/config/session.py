@@ -17,6 +17,11 @@ from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .hubs import ContentDeck, AgentWorkbench
 from .list_local_ui import SkillLocalMatrix, RuleLocalExplorer
+from .workflow_ui import (
+    RemoteBrowseMatrix,
+    ContentInstallWorkbench,
+    ContentRemovalWorkbench,
+)
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
@@ -419,17 +424,14 @@ class Session:
         self.perform(f"Agent / {action} results", apply)
 
     def install_content(
-        self, kind, *, initial_scope="global", skip_scope=False
+        self, kind, *, initial_scope="global", skip_scope=False, preselected=None
     ):
-        if kind == "Skill":
-            workflow = SkillInstall(
-                self, initial_scope=initial_scope, skip_scope=skip_scope
-            )
-        else:
-            workflow = RuleInstall(
-                self, initial_scope=initial_scope, skip_scope=skip_scope
-            )
-        workflow.run()
+        ContentInstallWorkbench(
+            self,
+            kind,
+            initial_scope=initial_scope,
+            preselected=preselected,
+        ).run()
 
     def list_local_scope(self, kind, scope_name):
         if kind == "Skill":
@@ -510,49 +512,13 @@ class Session:
         )
         self.page("Rule / List / Local", rows)
 
-    def list_remote(self, kind):
-        specs = [skill_spec(source) for source in self.manifest.skill_sources]
-        if kind == "Rule":
-            bundled = (
-                BUNDLED_RULES if self.mode == "archive" else PUBLISHED_RULES
-            )
-            specs = [bundled, WAZA_CATALOG]
-        data, errors = self.catalogs.load(
-            "List / Remote catalogs", specs, self.screen.downloads
-        )
-        lines = [paint("1;36", "Available · Remote")]
-        for spec in specs:
-            if spec in data:
-                _, label, repository, _ = spec
-                repository = repository or (
-                    self.manifest.waza_repository
-                    if spec == WAZA_CATALOG
-                    else self.manifest.gwyntoria_repository
-                )
-                lines.extend(
-                    [
-                        "",
-                        paint("1;36", label),
-                        GITHUB + repository,
-                        *[f"  {name}" for name in data[spec][0]],
-                    ]
-                )
-        lines.extend(paint("33", error) for _, error in errors.values())
-        self.page(f"{kind} / List / Remote", lines, failed=bool(errors))
+    def list_remote(self, kind, *, scope="global"):
+        RemoteBrowseMatrix(self, kind, scope=scope).run()
 
     def remove_content(self, kind, *, initial_scope="global", skip_scope=False):
-        workflow = ContentRemoval(self, kind, initial_scope=initial_scope)
-        steps = (
-            (workflow.locations, workflow.choose_targets, workflow.confirm)
-            if skip_scope
-            else (
-                workflow.choose_scope,
-                workflow.locations,
-                workflow.choose_targets,
-                workflow.confirm,
-            )
-        )
-        choose_steps(steps)
+        ContentRemovalWorkbench(
+            self, kind, initial_scope=initial_scope
+        ).run()
 
 
 def flag(value):

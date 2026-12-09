@@ -614,7 +614,7 @@ class ContentDeck:
             elif action_id == "local":
                 self.session.list_local_scope(self.kind, self.scope)
             elif action_id == "remote":
-                self.session.list_remote(self.kind)
+                self.session.list_remote(self.kind, scope=self.scope)
         except Back:
             self.last_event = paint("2", f"Returned from {actions[index][1]}.")
         else:
