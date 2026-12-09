@@ -400,11 +400,14 @@ class Session:
         def apply(execution):
             for agent in selected:
                 spec = BUNDLED_STATUSLINES.get(agent)
-                source = self.root / spec.source if spec is not None else None
                 statusline = (
-                    str(source)
-                    if source is not None and source.is_file()
-                    else ""
+                    tuple(
+                        str(self.root / variant.source)
+                        for variant in spec.variants
+                        if (self.root / variant.source).is_file()
+                    )
+                    if spec is not None
+                    else ()
                 )
 
                 def lifecycle():

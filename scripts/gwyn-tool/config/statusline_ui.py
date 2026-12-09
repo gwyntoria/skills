@@ -1,9 +1,9 @@
-"""Matrix Workbench TUI for inspecting, installing, and uninstalling Agent statuslines."""
+"""Split Gallery TUI for inspecting, switching, installing, and uninstalling Agent statuslines."""
 
 import curses
 
 from content.paths import abbreviate_home
-from agents.list_installed import AGENTS, installed_agents
+from agents.list_installed import AGENTS
 from agents.statusline_settings import (
     STATUSLINE_AGENTS,
     PI_POWERLINE_PACKAGE,
@@ -13,7 +13,14 @@ from agents.statusline_settings import (
 )
 
 from .screen import BACK, QUIT, ENTER, Back, Quit, paint
-from .ui_helpers import pad_ansi, short_path, truncate_plain, draw_page_frame
+from .ui_helpers import (
+    draw_box,
+    pad_ansi,
+    short_path,
+    merge_split,
+    truncate_plain,
+    draw_page_frame,
+)
 
 
 STATE_META = {
@@ -22,6 +29,76 @@ STATE_META = {
     "custom": ("▲", "Custom", "1;35"),
     "absent": ("○", "Not installed", "2"),
     "error": ("✕", "Error", "1;31"),
+}
+
+VARIANT_PREVIEWS = {
+    ("pi", "powerline"): (
+        paint("1;35", " Gemini 4 Neon ")
+        + paint("1;32", " ● idle ")
+        + paint("36", " ~/skills · main ")
+        + paint("33", " 45% 52K in"),
+    ),
+    ("agy", "powerline"): (
+        paint("1;35", " Gemini 4 Neon ")
+        + paint("1;33", " ● high ")
+        + paint("1;32", " tool · 2 sub ")
+        + paint("36", " main +2 ~3 ")
+        + paint("32", " ████░░ 68% "),
+    ),
+    ("agy", "matrix"): (
+        paint("2", "╭─ ")
+        + paint("1;36", "AGENT")
+        + paint("2", " ──────────────────┬─ ")
+        + paint("1;36", "WORKSPACE & BUDGET")
+        + paint("2", " ─────────╮"),
+        paint("2", "│ ")
+        + paint("1;97", "Gemini 4 Neon ")
+        + paint("1;33", "HIGH ▰▰▰▰▱")
+        + paint("2", " │ ")
+        + paint("37", "~/skills ")
+        + paint("32", "⎇ main +2 ~3")
+        + paint("2", "        │"),
+        paint("2", "│ ")
+        + paint("1;33", "● tool · 2 sub")
+        + paint("2", " mode:")
+        + paint("33", "auto")
+        + paint("2", " │ ")
+        + paint("33", "▓▓▓▓▓░░░ 68%")
+        + paint("2", " │ ")
+        + paint("36", "142K")
+        + paint("2", " │ ")
+        + paint("32", "5h:72%")
+        + paint("2", " │"),
+        paint("2", "╰──────────────────────────┴───────────── v0.4.2 · 17:30 ─╯"),
+    ),
+    ("agy", "minimal"): (
+        paint("1;33", "● tool")
+        + paint("2", " (2 sub) · ")
+        + paint("1;97", "Gemini 4 Neon ")
+        + paint("1;33", "◆ high ")
+        + paint("2", "/")
+        + paint("33", "auto")
+        + paint("2", " · in ")
+        + paint("37", "~/skills")
+        + paint("2", " on ")
+        + paint("1;32", "main"),
+        paint("2", "ctx ")
+        + paint("33", "●●●○○ 68%")
+        + paint("2", " (142K in / 18K out) · 5h ")
+        + paint("32", "72%")
+        + paint("2", " / 7d ")
+        + paint("32", "88%")
+        + paint("2", " · v0.4.2 17:30"),
+    ),
+    ("claude", "default"): (
+        paint("1;36", "Opus 4.6")
+        + paint("2", " | ")
+        + paint("32", "~/skills on main")
+        + paint("2", " | ")
+        + paint("33", "ctx 74% left")
+        + paint("2", " | ")
+        + paint("37", "5h 80%"),
+    ),
 }
 
 
@@ -36,21 +113,27 @@ def _ownership_text(status):
     if status.state == "error":
         return paint("1;31", status.error or "Inspection error")
     if status.script_state == "bundled":
+        style_suffix = ""
+        if status.installed_variant and len(status.spec.variants) > 1:
+            label = status.spec.variant_by_id(status.installed_variant).label
+            style_suffix = f" ({label})"
         if status.settings_hook == "custom":
             return paint(
-                "1;35", "Bundled script, but settings.json uses custom command"
+                "1;35",
+                f"Bundled script{style_suffix}, but settings.json uses custom command",
             )
         if status.settings_hook == "none":
             return paint(
-                "33", "Bundled script installed, settings.json hook missing"
+                "33",
+                f"Bundled script{style_suffix} installed, settings.json hook missing",
             )
         if status.legacy_powerline:
             return paint(
                 "33", "Bundled script installed, legacy powerline still active"
             )
-        return paint("32", "Matches bundled repo script")
+        return paint("32", f"Matches bundled script{style_suffix}")
     if status.script_state == "custom":
-        return paint("1;35", "Modified locally (differs from bundled script)")
+        return paint("1;35", "Modified locally (differs from bundled scripts)")
     if status.settings_hook == "custom":
         return paint(
             "1;35", "No bundled script; custom statusLine in settings.json"
@@ -84,68 +167,44 @@ def _settings_text(status):
     return paint("2", f"{path} (no statusLine entry)")
 
 
-def _hook_badge(status):
-    if status.settings_hook == "error":
-        return paint("1;31", "error")
-    if status.spec.command is None:
-        return paint("2", "auto-loaded")
-    if status.settings_hook == "configured":
-        return paint("32", "configured")
-    if status.settings_hook == "custom":
-        return paint("1;35", "custom hook")
-    if status.script_state != "absent":
-        return paint("33", "hook missing")
-    return paint("2", "none")
-
-
-def _script_badge(status):
-    if status.script_state == "bundled":
-        return paint("32", "bundled")
-    if status.script_state == "custom":
-        return paint("1;35", "custom")
-    return paint("2", "absent")
-
-
-def _note_badge(status, limit):
-    notes = []
-    if status.legacy_powerline:
-        notes.append("legacy powerline ON")
-    if status.has_cache:
-        notes.append("cache present")
-    if status.error:
-        notes.append(status.error)
-    if not notes:
-        return paint("2", "—")
-    color = (
-        "1;31"
-        if status.error
-        else "33"
-        if (status.legacy_powerline or status.has_cache)
-        else "2"
-    )
-    return paint(color, truncate_plain(", ".join(notes), limit))
-
-
-def _install_preview(status):
+def _install_intent(status, variant_id):
     script = short_path(status.script)
     settings = short_path(status.settings_path)
     if status.state == "error":
-        return [f"Fix error first: {status.error}"]
+        return "error", [f"Fix error first: {status.error}"]
+
+    target = status.spec.variant_by_id(variant_id)
     steps = []
     if status.script_state == "custom":
-        steps.append(f"⚠ Overwrite custom {script}")
+        action_label = f"Overwrite → {target.label}"
+        steps.append(
+            f"⚠ Overwrite custom {script} with {target.label} ({target.source})"
+        )
     elif status.script_state == "bundled":
-        steps.append(f"Keep/refresh {script} from {status.spec.source}")
+        if status.installed_variant == target.id:
+            verb = "Repair" if status.state == "partial" else "Refresh"
+            action_label = f"{verb} {target.label}"
+            steps.append(f"Keep/refresh {script} ({target.source})")
+        else:
+            prev = status.installed_variant or "bundled"
+            action_label = f"Switch {prev} → {target.id}"
+            steps.append(
+                f"Switch {script}: {prev} → {target.id} ({target.source})"
+            )
     else:
-        steps.append(f"Write {script} from {status.spec.source}")
+        action_label = f"Install {target.label}"
+        steps.append(f"Write {script} from {target.source}")
+
     if status.spec.command is None:
         if status.legacy_powerline:
             steps.append(f"Disable {PI_POWERLINE_PACKAGE} in {settings}")
     elif status.settings_hook == "custom":
         steps.append(f"⚠ Replace custom statusLine in {settings}")
+    elif status.settings_hook != "configured":
+        steps.append(f"Set statusLine -> {status.spec.command} in {settings}")
     else:
-        steps.append(f"Set statusLine in {settings}")
-    return steps
+        steps.append(f"Keep statusLine -> {status.spec.command} in {settings}")
+    return action_label, steps
 
 
 def _uninstall_preview(status):
@@ -159,7 +218,12 @@ def _uninstall_preview(status):
     if status.script_state == "custom":
         steps.append(f"⚠ Remove custom {script}")
     elif status.script_state == "bundled":
-        steps.append(f"Remove {script}")
+        style_note = (
+            f" ({status.installed_variant})"
+            if status.installed_variant and len(status.spec.variants) > 1
+            else ""
+        )
+        steps.append(f"Remove {script}{style_note}")
     if status.spec.command is not None:
         if status.settings_hook == "custom":
             steps.append(f"⚠ Remove custom statusLine key from {settings}")
@@ -170,25 +234,37 @@ def _uninstall_preview(status):
     return steps or ["Nothing to remove"]
 
 
+def _preview_lines(agent, variant):
+    lines = VARIANT_PREVIEWS.get((agent, variant.id))
+    if lines:
+        return list(lines)
+    return [paint("2", f"{variant.label} ({variant.source})")]
+
+
 class StatuslineInspector:
-    """Matrix Workbench for Pi, Antigravity, and Claude statuslines."""
+    """Split Gallery workbench for Pi, Antigravity, and Claude statuslines."""
 
     def __init__(self, screen, home, root):
         self.screen = screen
         self.home = home
         self.root = root
         self.cursor = 0
-        self.selected = installed_agents(STATUSLINE_AGENTS)
-        self.show_previews = False
+        self.chosen = {}
+        self.show_plan = False
         self.statuses = {}
         self.last_event = paint("2", "Ready.")
-        self.refresh()
+        self.refresh(sync_chosen=True)
 
-    def refresh(self, *, announce=False):
+    def refresh(self, *, announce=False, sync_chosen=False):
         self.statuses = {
             agent: inspect_statusline(agent, self.home, self.root)
             for agent in STATUSLINE_AGENTS
         }
+        for agent, status in self.statuses.items():
+            if sync_chosen or agent not in self.chosen:
+                self.chosen[agent] = (
+                    status.installed_variant or status.spec.default_variant
+                )
         if announce:
             self.last_event = paint("36", "Refreshed status from disk.")
 
@@ -198,8 +274,9 @@ class StatuslineInspector:
     def current_status(self):
         return self.statuses[self.current_agent()]
 
-    def ordered_selected(self):
-        return [agent for agent in STATUSLINE_AGENTS if agent in self.selected]
+    def current_variant(self):
+        status = self.current_status()
+        return status.spec.variant_by_id(self.chosen[status.agent])
 
     def _summary_counts(self):
         counts = {key: 0 for key in STATE_META}
@@ -212,93 +289,128 @@ class StatuslineInspector:
                 parts.append(paint(color, f"{counts[state]} {label.lower()}"))
         return " · ".join(parts)
 
-    def _render_matrix_rows(self, width):
-        rule_line = paint("2", "─" * max(12, width))
-        if width < 76:
-            lines = [paint("1", "AGENTS (Space to select)"), rule_line]
-            for idx, agent in enumerate(STATUSLINE_AGENTS):
-                status = self.statuses[agent]
-                cur = idx == self.cursor
-                checked = agent in self.selected
-                mark = paint("1;96", "▸") if cur else " "
-                box = paint("1;32", "[x]") if checked else paint("2", "[ ]")
-                name = (
-                    paint("1;96", AGENTS[agent])
-                    if cur
-                    else paint("1", AGENTS[agent])
-                )
-                lines.append(
-                    f"{mark}{box} {name}  {statusline_badge(status.state)}"
-                )
-            return lines
-
-        w_name = 13
-        w_state = 15
-        w_script = 11
-        w_hook = 16
-        w_note = max(12, width - (5 + w_name + w_state + w_script + w_hook + 5))
-        header = (
-            f"{paint('2', 'SEL')}  "
-            + pad_ansi(paint("1", "AGENT"), w_name)
-            + " "
-            + pad_ansi(paint("1", "STATE"), w_state)
-            + " "
-            + pad_ansi(paint("1", "SCRIPT"), w_script)
-            + " "
-            + pad_ansi(paint("1", "SETTINGS HOOK"), w_hook)
-            + " "
-            + paint("1", "CACHE / NOTE")
-        )
-        lines = [header, rule_line]
+    def _render_agent_rail(self, rail_w):
+        lines = [paint("1", "AGENTS"), paint("2", "─" * rail_w)]
+        name_w = min(12, max(8, rail_w - 14))
         for idx, agent in enumerate(STATUSLINE_AGENTS):
             status = self.statuses[agent]
             cur = idx == self.cursor
-            checked = agent in self.selected
             mark = paint("1;96", "▸") if cur else " "
-            box = paint("1;32", "[x]") if checked else paint("2", "[ ]")
             name = (
                 paint("1;96", AGENTS[agent])
                 if cur
                 else paint("1", AGENTS[agent])
             )
-            lines.append(
-                f"{mark}{box} "
-                + pad_ansi(name, w_name)
-                + " "
-                + pad_ansi(statusline_badge(status.state), w_state)
-                + " "
-                + pad_ansi(_script_badge(status), w_script)
-                + " "
-                + pad_ansi(_hook_badge(status), w_hook)
-                + " "
-                + _note_badge(status, w_note)
+            icon, _, color = STATE_META.get(status.state, ("?", status.state, "2"))
+            style_note = (
+                status.installed_variant
+                if status.installed_variant
+                else "custom"
+                if status.script_state == "custom"
+                else "error"
+                if status.state == "error"
+                else "none"
             )
+            lines.append(
+                f"{mark} {pad_ansi(name, name_w)} {paint(color, icon)} "
+                + paint("2", truncate_plain(style_note, max(4, rail_w - name_w - 5)))
+            )
+            if len(status.spec.variants) > 1:
+                lines.append(
+                    f"   {paint('2', f'{len(status.spec.variants)} styles bundled')}"
+                )
+            elif status.has_cache:
+                lines.append(f"   {paint('33', 'cache present')}")
+            else:
+                lines.append("")
+
+        lines.extend(
+            [
+                paint("2", "─" * rail_w),
+                paint("2", "↑↓   Switch agent"),
+                paint("2", "1-3  Pick style"),
+                paint("2", "←→   Cycle style"),
+                paint("2", "⏎    Install / switch"),
+                paint("2", "u    Uninstall"),
+                paint("2", "p    Plan / preview"),
+            ]
+        )
         return lines
 
-    def _render_detail(self, width):
+    def _render_studio_pane(self, pane_w):
         status = self.current_status()
-        name = AGENTS[status.agent]
-        if self.show_previews:
-            step_w = max(14, width - 15)
-            lines = [paint("1;97", f"STEP PREVIEWS · {name}")]
-            for step in _install_preview(status):
-                scolor = "1;33" if step.startswith("⚠") else "32"
-                lines.append(
-                    f"  {paint('2', 'Install:  ')} {paint(scolor, truncate_plain(step, step_w))}"
-                )
-            for step in _uninstall_preview(status):
-                scolor = "1;33" if step.startswith("⚠") else "33"
-                lines.append(
-                    f"  {paint('2', 'Uninstall:')} {paint(scolor, truncate_plain(step, step_w))}"
-                )
-            return lines
+        target = self.current_variant()
+        action_label, install_steps = _install_intent(status, target.id)
 
         lines = [
-            f"{paint('1;97', f'INSPECT · {name}')}   {_ownership_text(status)}",
-            f"  {paint('2', 'Script:  ')} {truncate_plain(short_path(status.script), max(12, width - 15))}  "
-            + paint("2", f"(source: {status.spec.source})"),
-            f"  {paint('2', 'Settings:')} {_settings_text(status)}",
+            f"{paint('1;97', AGENTS[status.agent].upper())}  "
+            f"{statusline_badge(status.state)}  {_ownership_text(status)}",
+            paint("2", "─" * pane_w),
         ]
+
+        tabs = []
+        for idx, variant in enumerate(status.spec.variants, start=1):
+            is_picked = variant.id == target.id
+            is_installed = status.installed_variant == variant.id
+            dot = "●" if is_installed else "○"
+            raw = f"[{idx}] {dot} {variant.label}"
+            tabs.append(paint("1;96", raw) if is_picked else paint("2", raw))
+        lines.append("  ".join(tabs))
+
+        font_badge = (
+            paint("33", "[Nerd Font]")
+            if target.nerd_font
+            else paint("32", "[Pure Unicode]")
+        )
+        lines.append(
+            f"{paint('2', truncate_plain(target.summary, max(12, pane_w - 16)))}  {font_badge}"
+        )
+
+        if self.show_plan:
+            step_w = max(14, pane_w - 14)
+            plan_lines = [paint("1;97", f"Install ({action_label}):")]
+            for step in install_steps:
+                color = "1;33" if step.startswith("⚠") else "32"
+                plan_lines.append(
+                    f"  {paint(color, '· ' + truncate_plain(step, step_w))}"
+                )
+            plan_lines.append(paint("1;97", "Uninstall:"))
+            for step in _uninstall_preview(status):
+                color = "1;33" if step.startswith("⚠") else "2"
+                plan_lines.append(
+                    f"  {paint(color, '· ' + truncate_plain(step, step_w))}"
+                )
+            lines.extend(
+                draw_box(
+                    f"Step Plan · {target.label}",
+                    plan_lines,
+                    min(pane_w, 78),
+                )
+            )
+        else:
+            border_color = (
+                "32"
+                if status.installed_variant == target.id
+                and status.state == "bundled"
+                else "36"
+            )
+            lines.extend(
+                draw_box(
+                    f"Preview · {target.label}",
+                    _preview_lines(status.agent, target),
+                    min(pane_w, 78),
+                    border_color=border_color,
+                )
+            )
+
+        path_w = max(12, pane_w - 11)
+        lines.append(
+            f"{paint('2', 'Script:  ')} {truncate_plain(short_path(status.script), path_w)}"
+        )
+        lines.append(
+            f"{paint('2', 'Source:  ')} {truncate_plain(target.source, path_w)}"
+        )
+        lines.append(f"{paint('2', 'Settings:')} {_settings_text(status)}")
         if status.cache_path is not None:
             cache_state = (
                 paint("33", "present (cleared on uninstall)")
@@ -306,38 +418,48 @@ class StatuslineInspector:
                 else paint("2", "absent")
             )
             lines.append(
-                f"  {paint('2', 'Cache:   ')} {truncate_plain(short_path(status.cache_path), max(10, width - 30))} · {cache_state}"
+                f"{paint('2', 'Cache:   ')} "
+                + truncate_plain(short_path(status.cache_path), max(10, pane_w - 30))
+                + f" · {cache_state}"
             )
-        return lines
 
-    def _render_body(self, width):
-        rule_line = paint("2", "─" * max(12, width))
-        lines = [
-            *self._render_matrix_rows(width),
-            rule_line,
-            *self._render_detail(width),
-            rule_line,
-        ]
-        sel_n = len(self.selected)
+        action_color = (
+            "1;31"
+            if status.state == "error"
+            else "1;35"
+            if status.script_state == "custom"
+            else "1;32"
+        )
+        can_uninstall = status.state != "absent" or status.has_cache
         toggle_label = (
-            "[3] Show inspect detail"
-            if self.show_previews
-            else "[3] Toggle step preview"
+            "[p] Show preview" if self.show_plan else "[p] Step plan"
         )
         lines.append(
-            paint("1", f"BATCH ({sel_n} selected): ")
-            + paint("1;32" if sel_n else "2", f"[1] Install / Repair ({sel_n})")
+            paint(action_color, f"[Enter/i] {action_label}")
             + "   "
-            + paint("1;33" if sel_n else "2", f"[2] Uninstall ({sel_n})")
+            + paint("1;33" if can_uninstall else "2", "[u] Uninstall")
             + "   "
             + paint("36", toggle_label)
         )
         return lines
 
+    def _render_body(self, width):
+        if width < 72:
+            rail = self._render_agent_rail(width)
+            pane = self._render_studio_pane(width)
+            return [*rail[: 2 + len(STATUSLINE_AGENTS) * 2], paint("2", "─" * width), *pane]
+        left_w = max(24, min(30, width // 3))
+        right_w = max(36, width - left_w - 3)
+        return merge_split(
+            self._render_agent_rail(left_w),
+            self._render_studio_pane(right_w),
+            left_w,
+        )
+
     def _footer(self):
         return (
-            "↑↓ Row  │  Space Select  │  a/n All/None  │  "
-            "1 Install  │  2 Uninstall  │  3/Tab Preview  │  r Refresh  │  Esc Back  │  q Exit"
+            "↑↓ Agent  │  1-3 / ←→ Style  │  Enter/i Install  │  "
+            "u Uninstall  │  p Plan/Preview  │  r Refresh  │  Esc Back  │  q Exit"
         )
 
     def _draw(self):
@@ -351,140 +473,153 @@ class StatuslineInspector:
             resize_hint="Resize terminal to view Statusline",
         )
 
-    def _apply_batch(self, action, targets, *, force=False):
-        succeeded = []
-        skipped = []
-        errors = []
-        for agent in targets:
-            status = self.statuses[agent]
-            if status.state == "error":
-                errors.append(
-                    f"{AGENTS[agent]} ({abbreviate_home(status.error)})"
-                )
-                continue
-            try:
-                if action == "install":
-                    install_statusline(
-                        agent, self.home, self.root, overwrite=force
-                    )
-                    succeeded.append(AGENTS[agent])
-                else:
-                    changed, _ = uninstall_statusline(
-                        agent, self.home, self.root, remove_custom=force
-                    )
-                    if changed:
-                        succeeded.append(AGENTS[agent])
-                    else:
-                        skipped.append(AGENTS[agent])
-            except (OSError, ValueError) as error:
-                errors.append(
-                    f"{AGENTS[agent]} ({abbreviate_home(str(error))})"
-                )
-
-        verb = "Installed" if action == "install" else "Uninstalled"
-        parts = []
-        if succeeded:
-            color = "1;32" if action == "install" else "1;33"
-            parts.append(paint(color, f"✓ {verb} {', '.join(succeeded)}"))
-        if skipped:
-            parts.append(
-                paint("2", f"– Skipped {', '.join(skipped)} (not installed)")
-            )
-        if errors:
-            parts.append(paint("1;31", f"✕ Failed: {'; '.join(errors)}"))
-        self.last_event = (
-            "  ".join(parts) if parts else paint("2", "No changes.")
+    def _cycle_style(self, delta):
+        status = self.current_status()
+        ids = status.spec.variant_ids()
+        if len(ids) <= 1:
+            return
+        idx = ids.index(self.chosen[status.agent])
+        new_id = ids[(idx + delta) % len(ids)]
+        self.chosen[status.agent] = new_id
+        variant = status.spec.variant_by_id(new_id)
+        self.last_event = paint(
+            "36", f"{AGENTS[status.agent]} style selected: {variant.label}"
         )
-        self.refresh()
 
-    def _build_plan(self, action, targets):
-        lines = []
-        preview_fn = (
-            _install_preview if action == "install" else _uninstall_preview
+    def _pick_style_index(self, index):
+        status = self.current_status()
+        variants = status.spec.variants
+        if index >= len(variants):
+            return
+        variant = variants[index]
+        self.chosen[status.agent] = variant.id
+        self.last_event = paint(
+            "36", f"{AGENTS[status.agent]} style selected: {variant.label}"
         )
-        for agent in targets:
-            status = self.statuses[agent]
-            lines.append(
-                f"{paint('1', AGENTS[agent])}  {statusline_badge(status.state)}"
+
+    def _build_plan_lines(self, action):
+        status = self.current_status()
+        target = self.current_variant()
+        header = f"{paint('1', AGENTS[status.agent])}  {statusline_badge(status.state)}"
+        if action == "install" and len(status.spec.variants) > 1:
+            header += paint("36", f"  →  {target.label}")
+        lines = [header]
+        steps = (
+            _install_intent(status, target.id)[1]
+            if action == "install"
+            else _uninstall_preview(status)
+        )
+        for step in steps:
+            color = (
+                "1;31"
+                if status.state == "error"
+                else "1;33"
+                if step.startswith("⚠")
+                else "2"
             )
-            for step in preview_fn(status):
-                color = (
-                    "1;31"
-                    if status.state == "error"
-                    else "1;33"
-                    if step.startswith("⚠")
-                    else "2"
-                )
-                lines.append(f"  {paint(color, '· ' + step)}")
+            lines.append(f"  {paint(color, '· ' + step)}")
         return lines
 
-    def _trigger(self, action):
-        targets = self.ordered_selected()
-        if not targets:
+    def _trigger_install(self):
+        status = self.current_status()
+        agent = status.agent
+        if status.state == "error":
             self.last_event = paint(
-                "33", "Select at least one agent with Space first."
+                "1;31", f"✕ Cannot install {AGENTS[agent]}: {abbreviate_home(status.error)}"
             )
             return
-        if all(self.statuses[agent].state == "error" for agent in targets):
-            self.last_event = paint(
-                "1;31", f"✕ Cannot {action}: all selected agents have errors."
-            )
-            return
-        if action == "uninstall":
-            active = [
-                agent
-                for agent in targets
-                if self.statuses[agent].state != "absent"
-                or self.statuses[agent].has_cache
-            ]
-            if not active:
-                self.last_event = paint(
-                    "2", "– Selected statusline(s) are not installed."
-                )
-                return
-        is_install = action == "install"
+        target = self.current_variant()
+        action_label, _ = _install_intent(status, target.id)
         try:
             confirmed = self.screen.confirm(
-                f"Execution plan / Statusline {action}",
-                self._build_plan(action, targets),
-                action="Install" if is_install else "Uninstall",
-                default=is_install,
-                destructive=not is_install,
+                f"Execution plan / {AGENTS[agent]} statusline",
+                self._build_plan_lines("install"),
+                action=action_label,
+                default=True,
+                destructive=status.state == "custom",
             )
         except Back:
             confirmed = False
         if not confirmed:
-            self.last_event = paint("2", f"Cancelled statusline {action}.")
+            self.last_event = paint("2", "Cancelled statusline install.")
             return
-        has_custom = any(
-            self.statuses[agent].state == "custom" for agent in targets
-        )
-        self._apply_batch(action, targets, force=has_custom)
+        try:
+            message = install_statusline(
+                agent,
+                self.home,
+                self.root,
+                variant=target.id,
+                overwrite=(status.state == "custom"),
+            )
+            self.last_event = paint("1;32", f"✓ {message}")
+        except (OSError, ValueError) as error:
+            self.last_event = paint(
+                "1;31", f"✕ {AGENTS[agent]} ({abbreviate_home(str(error))})"
+            )
+        self.refresh()
 
-    def _handle_selection_key(self, key):
+    def _trigger_uninstall(self):
+        status = self.current_status()
+        agent = status.agent
+        if status.state == "error":
+            self.last_event = paint(
+                "1;31",
+                f"✕ Cannot uninstall {AGENTS[agent]}: {abbreviate_home(status.error)}",
+            )
+            return
+        if status.state == "absent" and not status.has_cache:
+            self.last_event = paint(
+                "2", f"– {AGENTS[agent]} statusline is not installed."
+            )
+            return
+        try:
+            confirmed = self.screen.confirm(
+                f"Execution plan / Uninstall {AGENTS[agent]} statusline",
+                self._build_plan_lines("uninstall"),
+                action="Uninstall",
+                default=False,
+                destructive=True,
+            )
+        except Back:
+            confirmed = False
+        if not confirmed:
+            self.last_event = paint("2", "Cancelled statusline uninstall.")
+            return
+        try:
+            changed, message = uninstall_statusline(
+                agent,
+                self.home,
+                self.root,
+                remove_custom=(status.state == "custom"),
+            )
+            color = "1;33" if changed else "2"
+            prefix = "✓ " if changed else "– "
+            self.last_event = paint(color, f"{prefix}{message}")
+        except (OSError, ValueError) as error:
+            self.last_event = paint(
+                "1;31", f"✕ {AGENTS[agent]} ({abbreviate_home(str(error))})"
+            )
+        self.refresh()
+
+    def _handle_key(self, key):
         if key in (curses.KEY_UP, ord("k")):
             self.cursor = (self.cursor - 1) % len(STATUSLINE_AGENTS)
         elif key in (curses.KEY_DOWN, ord("j")):
             self.cursor = (self.cursor + 1) % len(STATUSLINE_AGENTS)
-        elif key == ord(" "):
-            self.selected.symmetric_difference_update({self.current_agent()})
-        elif key in (ord("a"), ord("A")):
-            self.selected = set(STATUSLINE_AGENTS)
-        elif key in (ord("n"), ord("N")):
-            self.selected.clear()
-        else:
-            return False
-        return True
-
-    def _handle_action_key(self, key):
-        if key in (ord("3"), 9, curses.KEY_BTAB):
-            self.show_previews = not self.show_previews
-        elif key == ord("1") or key in ENTER:
-            self._trigger("install")
-        elif key == ord("2"):
-            self._trigger("uninstall")
+        elif key in (curses.KEY_LEFT, ord("h"), curses.KEY_BTAB):
+            self._cycle_style(-1)
+        elif key in (curses.KEY_RIGHT, ord("l"), 9):
+            self._cycle_style(1)
+        elif ord("1") <= key <= ord("9"):
+            self._pick_style_index(key - ord("1"))
+        elif key in ENTER or key in (ord("i"), ord("I")):
+            self._trigger_install()
+        elif key in (ord("u"), ord("U")):
+            self._trigger_uninstall()
+        elif key in (ord("p"), ord("P")):
+            self.show_plan = not self.show_plan
         elif key in (ord("r"), ord("R")):
-            self.refresh(announce=True)
+            self.refresh(announce=True, sync_chosen=True)
 
     def run(self):
         while True:
@@ -494,5 +629,4 @@ class StatuslineInspector:
                 raise Quit
             if key in BACK:
                 return
-            if not self._handle_selection_key(key):
-                self._handle_action_key(key)
+            self._handle_key(key)

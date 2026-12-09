@@ -611,11 +611,25 @@ class Lifecycle:
     def owns_statusline(self, script):
         if not self.statusline_source:
             return False
-        with (
-            open(self.statusline_source, "rb") as expected,
-            open(script, "rb") as installed,
-        ):
-            return expected.read() == installed.read()
+        sources = (
+            (self.statusline_source,)
+            if isinstance(self.statusline_source, (str, os.PathLike))
+            else tuple(self.statusline_source)
+        )
+        if not sources:
+            return False
+        with open(script, "rb") as installed:
+            installed_bytes = installed.read()
+        for source in sources:
+            if not source:
+                continue
+            try:
+                with open(source, "rb") as expected:
+                    if expected.read() == installed_bytes:
+                        return True
+            except OSError:
+                continue
+        return False
 
     def statusline(self):
         spec = BUNDLED_STATUSLINES.get(self.agent)

@@ -13,15 +13,39 @@ from .user_paths import reject_json_constant
 
 
 @dataclass(frozen=True)
-class StatuslineSpec:
+class StatuslineVariant:
+    id: str
     label: str
     source: str
+    summary: str
+    nerd_font: bool = False
+
+
+@dataclass(frozen=True)
+class StatuslineSpec:
+    label: str
     directory: str
     filename: str
+    variants: tuple[StatuslineVariant, ...]
+    default_variant: str
     command: str | None = None
     cache: str | None = None
     subdir: str = ""
     env_override: str | None = None
+
+    @property
+    def source(self) -> str:
+        return self.variant_by_id(self.default_variant).source
+
+    def variant_by_id(self, variant_id: str | None = None) -> StatuslineVariant:
+        key = variant_id or self.default_variant
+        for item in self.variants:
+            if item.id == key:
+                return item
+        raise ValueError(f"Unknown statusline variant for {self.label}: {key}")
+
+    def variant_ids(self) -> tuple[str, ...]:
+        return tuple(item.id for item in self.variants)
 
 
 @dataclass(frozen=True)
@@ -36,6 +60,7 @@ class StatuslineStatus:
     state: str
     script_state: str
     settings_hook: str
+    installed_variant: str | None = None
     configured_command: str = ""
     legacy_powerline: bool = False
     has_cache: bool = False
@@ -48,26 +73,67 @@ STATUSLINE_AGENTS = ("pi", "agy", "claude")
 BUNDLED_STATUSLINES = {
     "claude": StatuslineSpec(
         label="Claude statusline",
-        source="scripts/statusline/claude-code.sh",
         directory=".claude",
         filename="statusline.sh",
         command="~/.claude/statusline.sh",
         cache=".cache/waza-statusline/highwater.json",
+        default_variant="default",
+        variants=(
+            StatuslineVariant(
+                id="default",
+                label="Default",
+                source="scripts/statusline/claude-code.sh",
+                summary="Model, git branch, remaining context, tokens, rate limits",
+                nerd_font=False,
+            ),
+        ),
     ),
     "pi": StatuslineSpec(
         label="Pi statusline",
-        source="scripts/statusline/pi.ts",
         directory=".pi/agent",
         filename="pi-statusline.ts",
         subdir="extensions",
         env_override="PI_CODING_AGENT_DIR",
+        default_variant="powerline",
+        variants=(
+            StatuslineVariant(
+                id="powerline",
+                label="Powerline",
+                source="scripts/statusline/pi.ts",
+                summary="Powerline footer matching Antigravity palette",
+                nerd_font=True,
+            ),
+        ),
     ),
     "agy": StatuslineSpec(
         label="Antigravity statusline",
-        source="scripts/statusline/antigravity.py",
         directory=".gemini/antigravity-cli",
         filename="statusline.py",
         command="~/.gemini/antigravity-cli/statusline.py",
+        default_variant="powerline",
+        variants=(
+            StatuslineVariant(
+                id="powerline",
+                label="Powerline",
+                source="scripts/statusline/antigravity.py",
+                summary="Catppuccin Mocha Powerline ribbon with effort capsules",
+                nerd_font=True,
+            ),
+            StatuslineVariant(
+                id="matrix",
+                label="Framed Matrix",
+                source="scripts/statusline/antigravity-matrix.py",
+                summary="2D rounded Bento grid with border headers & footer",
+                nerd_font=False,
+            ),
+            StatuslineVariant(
+                id="minimal",
+                label="Minimal Editorial",
+                source="scripts/statusline/antigravity-minimal.py",
+                summary="Zero-chrome warm typographic flow with natural connectors",
+                nerd_font=False,
+            ),
+        ),
     ),
 }
 
@@ -169,7 +235,7 @@ def _is_pi_powerline_active(settings):
     return False
 
 
-def resolve_statusline_paths(agent, home, root):
+def resolve_statusline_paths(agent, home, root, *, variant=None):
     if agent not in BUNDLED_STATUSLINES:
         raise ValueError(f"Unsupported statusline agent: {agent}")
     home_path = safe_root(str(home), "HOME")
@@ -187,31 +253,42 @@ def resolve_statusline_paths(agent, home, root):
         else directory / spec.filename
     )
     settings_path = directory / "settings.json"
-    source = Path(root) / spec.source
+    chosen = spec.variant_by_id(variant)
+    source = Path(root) / chosen.source
     cache_path = home_path / spec.cache if spec.cache else None
     return spec, directory, script, settings_path, source, cache_path
 
 
-def _inspect_script(script, source):
+def _inspect_script(script, spec, root):
     try:
         entry = os.lstat(script)
     except FileNotFoundError:
-        return "absent", ""
+        return "absent", None, ""
     except OSError as error:
-        return "error", f"Cannot inspect {script}: {error}"
+        return "error", None, f"Cannot inspect {script}: {error}"
     if stat.S_ISDIR(entry.st_mode):
-        return "error", f"Target script path is a directory: {script}"
-    if not source.is_file():
-        return "error", f"Bundled source missing: {source}"
+        return "error", None, f"Target script path is a directory: {script}"
     try:
         installed_bytes = script.read_bytes()
     except FileNotFoundError:
-        return "custom", f"Broken symlink at {script}"
+        return "custom", None, f"Broken symlink at {script}"
     except OSError as error:
-        return "error", f"Cannot read {script}: {error}"
-    if installed_bytes == source.read_bytes():
-        return "bundled", ""
-    return "custom", ""
+        return "error", None, f"Cannot read {script}: {error}"
+
+    root_path = Path(root)
+    checked_any = False
+    for variant in spec.variants:
+        candidate = root_path / variant.source
+        if not candidate.is_file():
+            continue
+        checked_any = True
+        if installed_bytes == candidate.read_bytes():
+            return "bundled", variant.id, ""
+
+    if not checked_any:
+        default_source = root_path / spec.source
+        return "error", None, f"Bundled source missing: {default_source}"
+    return "custom", None, ""
 
 
 def _inspect_settings(spec, script, settings_path):
@@ -261,10 +338,12 @@ def _derive_state(spec, script_state, settings_hook, legacy_powerline):
 
 
 def inspect_statusline(agent, home, root):
-    spec, directory, script, settings_path, source, cache_path = (
+    spec, directory, script, settings_path, default_source, cache_path = (
         resolve_statusline_paths(agent, home, root)
     )
-    script_state, script_error = _inspect_script(script, source)
+    script_state, installed_variant, script_error = _inspect_script(
+        script, spec, root
+    )
     settings_hook, configured_command, legacy_powerline, settings_error = (
         _inspect_settings(spec, script, settings_path)
     )
@@ -279,6 +358,11 @@ def inspect_statusline(agent, home, root):
         except OSError:
             has_cache = False
     state = _derive_state(spec, script_state, settings_hook, legacy_powerline)
+    source = (
+        Path(root) / spec.variant_by_id(installed_variant).source
+        if installed_variant is not None
+        else default_source
+    )
     return StatuslineStatus(
         agent=agent,
         spec=spec,
@@ -290,6 +374,7 @@ def inspect_statusline(agent, home, root):
         state=state,
         script_state=script_state,
         settings_hook=settings_hook,
+        installed_variant=installed_variant,
         configured_command=configured_command,
         legacy_powerline=legacy_powerline,
         has_cache=has_cache,
@@ -297,19 +382,22 @@ def inspect_statusline(agent, home, root):
     )
 
 
-def install_statusline(agent, home, root, *, overwrite=False):
+def install_statusline(agent, home, root, *, variant=None, overwrite=False):
     status = inspect_statusline(agent, home, root)
     if status.state == "error":
         raise ValueError(status.error)
-    if not status.source.is_file():
-        raise ValueError(f"Invalid resource: {status.source}")
+    chosen_id = variant or status.installed_variant or status.spec.default_variant
+    chosen = status.spec.variant_by_id(chosen_id)
+    target_source = Path(root) / chosen.source
+    if not target_source.is_file():
+        raise ValueError(f"Invalid resource: {target_source}")
     if status.state == "custom" and not overwrite:
         raise ValueError(
             f"{status.spec.label} has custom configuration; confirmation required."
         )
     if status.spec.command is None:
         _, migrated = install_pi_statusline(
-            status.directory, status.spec.filename, status.source
+            status.directory, status.spec.filename, target_source
         )
         suffix = (
             f" (disabled {PI_POWERLINE_PACKAGE})" if migrated else ""
@@ -327,19 +415,27 @@ def install_statusline(agent, home, root, *, overwrite=False):
     with NamedTemporaryFile(dir=status.directory, delete=False) as temporary:
         staged = Path(temporary.name)
         try:
-            temporary.write(status.source.read_bytes())
+            temporary.write(target_source.read_bytes())
             temporary.close()
             staged.chmod(0o755)
             staged.replace(status.script)
         finally:
             staged.unlink(missing_ok=True)
     install_setting(status.settings_path, status.spec.command)
-    verb = (
-        "Overwrote custom config & installed"
-        if status.state == "custom"
-        else "Installed"
+    style_note = (
+        f" ({chosen.label})" if len(status.spec.variants) > 1 else ""
     )
-    return f"{verb} {status.spec.label} (updated settings.json)"
+    if status.state == "custom":
+        return f"Overwrote custom config & installed {status.spec.label}{style_note} (updated settings.json)"
+    if (
+        status.installed_variant is not None
+        and status.installed_variant != chosen.id
+    ):
+        return (
+            f"Switched {status.spec.label}: "
+            f"{status.installed_variant} → {chosen.id} (updated settings.json)"
+        )
+    return f"Installed {status.spec.label}{style_note} (updated settings.json)"
 
 
 def uninstall_statusline(agent, home, root, *, remove_custom=False):
