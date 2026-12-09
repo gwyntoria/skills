@@ -10,15 +10,24 @@ import socket
 import subprocess
 import unicodedata
 from datetime import datetime
+from dataclasses import dataclass
 
+
+RGB = tuple[int, int, int]
 
 RESET = "\033[0m"
 BOLD = "\033[1m"
+DIM = "\033[2m"
+ITALIC = "\033[3m"
+UNDERLINE = "\033[4m"
 
-# Powerline Nerd Font glyphs (BMP range for wide Nerd Font compatibility)
+# Powerline & Powerline Extra Nerd Font glyphs (BMP range)
 PL_LEFT_CAP = "\ue0b6"
 PL_RIGHT_CAP = "\ue0b4"
 PL_SEP = "\ue0b0"
+PL_SLASH_SEP = "\ue0b8"
+PL_PIXEL_SEP = "\ue0c4"
+PL_FLAME_SEP = "\ue0c0"
 
 ICON_DIR = "\uf07c"
 ICON_GIT = "\ue725"
@@ -85,15 +94,176 @@ CTX_RED = (243, 139, 168)
 QUOTA_WARN_PCT = 30
 QUOTA_ALERT_PCT = 10
 WIDTH_MARGIN = 2
-ANSI_RE = re.compile(r"\033\[[0-9;]*m")
+ANSI_RE = re.compile(r"\033\[[0-9;:]*m")
+EFFORT_SUFFIX_RE = re.compile(
+    r"\s*[\(\[]\s*(off|none|minimal|min|low|medium|med|high|max|xhigh)\s*[\)\]]\s*$",
+    re.IGNORECASE,
+)
 
 
-def fg(rgb: tuple[int, int, int]) -> str:
+@dataclass(frozen=True)
+class Segment:
+    start_bg: RGB
+    end_bg: RGB
+    body: str
+    right_sep: str = PL_SEP
+    right_cap: str = PL_RIGHT_CAP
+
+
+@dataclass(frozen=True)
+class ModelTheme:
+    start: RGB
+    end: RGB
+    icon: str
+
+
+@dataclass(frozen=True)
+class EffortStyle:
+    stops: tuple[RGB, ...]
+    label: str
+    style: str
+    fg_override: RGB | None
+    in_sep: str = PL_SEP
+    out_sep: str = PL_SEP
+    right_cap: str = PL_RIGHT_CAP
+
+
+# Model palettes matching available models (element spectra for Gemini 4 + Orchestrator + Claude)
+MODEL_THEMES: tuple[tuple[str, ModelTheme], ...] = (
+    ("neon", ModelTheme((255, 72, 52), (255, 148, 56), "\uf0e7")),
+    ("carbon", ModelTheme((108, 118, 144), (154, 166, 192), "\uf1b2")),
+    ("hydrogen", ModelTheme((238, 108, 178), (132, 202, 255), "\uf069")),
+    ("orchestrator", ModelTheme((134, 118, 255), (116, 199, 236), "\uf0e8")),
+    ("opus", ModelTheme((214, 108, 76), (240, 158, 112), "\uf135")),
+    ("sonnet", ModelTheme((236, 152, 92), (250, 204, 146), "\uf001")),
+)
+
+DEFAULT_MODEL_THEME = ModelTheme(BG_MODEL, (180, 190, 254), ICON_MODEL)
+
+EFFORT_STYLES: dict[str, EffortStyle] = {
+    "off": EffortStyle(
+        stops=((42, 43, 60), (42, 43, 60)),
+        label="○ off",
+        style=DIM + ITALIC,
+        fg_override=FG_MUTED,
+    ),
+    "minimal": EffortStyle(
+        stops=((82, 92, 118), (96, 108, 136)),
+        label="◔ min",
+        style="",
+        fg_override=(222, 230, 248),
+    ),
+    "low": EffortStyle(
+        stops=((84, 178, 198), (116, 214, 216)),
+        label="◑ low",
+        style=BOLD,
+        fg_override=FG_MODEL,
+        in_sep=PL_SLASH_SEP,
+        out_sep=PL_SLASH_SEP,
+    ),
+    "medium": EffortStyle(
+        stops=((242, 194, 86), (252, 224, 124)),
+        label="◕ med",
+        style=BOLD,
+        fg_override=FG_MODEL,
+        in_sep=PL_PIXEL_SEP,
+        out_sep=PL_SEP,
+    ),
+    "high": EffortStyle(
+        stops=((250, 124, 62), (242, 74, 134)),
+        label="● high",
+        style=BOLD,
+        fg_override=(255, 250, 245),
+        in_sep=PL_FLAME_SEP,
+        out_sep=PL_FLAME_SEP,
+        right_cap=PL_FLAME_SEP,
+    ),
+    "xhigh": EffortStyle(
+        stops=((240, 68, 96), (216, 78, 174), (156, 96, 242)),
+        label="✦ XHIGH",
+        style=BOLD + UNDERLINE,
+        fg_override=(255, 250, 255),
+        in_sep=PL_FLAME_SEP,
+        out_sep=PL_FLAME_SEP,
+        right_cap=PL_FLAME_SEP,
+    ),
+    "max": EffortStyle(
+        stops=((236, 48, 86), (255, 142, 44), (255, 228, 118)),
+        label="✦ MAX",
+        style=BOLD + UNDERLINE,
+        fg_override=None,
+        in_sep=PL_FLAME_SEP,
+        out_sep=PL_FLAME_SEP,
+        right_cap=PL_FLAME_SEP,
+    ),
+}
+
+EFFORT_ALIASES: dict[str, str] = {
+    "none": "off",
+    "off": "off",
+    "min": "minimal",
+    "minimal": "minimal",
+    "low": "low",
+    "med": "medium",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "xhigh",
+    "max": "max",
+}
+
+
+def fg(rgb: RGB) -> str:
     return f"\033[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
 
 
-def bg(rgb: tuple[int, int, int]) -> str:
+def bg(rgb: RGB) -> str:
     return f"\033[48;2;{rgb[0]};{rgb[1]};{rgb[2]}m"
+
+
+def lerp_rgb(c1: RGB, c2: RGB, t: float) -> RGB:
+    t = max(0.0, min(1.0, t))
+    return (
+        int(round(c1[0] + (c2[0] - c1[0]) * t)),
+        int(round(c1[1] + (c2[1] - c1[1]) * t)),
+        int(round(c1[2] + (c2[2] - c1[2]) * t)),
+    )
+
+
+def multi_lerp(stops: tuple[RGB, ...], t: float) -> RGB:
+    if len(stops) == 1:
+        return stops[0]
+    t = max(0.0, min(1.0, t))
+    scaled = t * (len(stops) - 1)
+    idx = min(int(scaled), len(stops) - 2)
+    return lerp_rgb(stops[idx], stops[idx + 1], scaled - idx)
+
+
+def contrast_fg(bg_rgb: RGB) -> RGB:
+    luma = 0.299 * bg_rgb[0] + 0.587 * bg_rgb[1] + 0.114 * bg_rgb[2]
+    return FG_MODEL if luma >= 132 else (245, 247, 255)
+
+
+def gradient_bg_text(
+    text: str,
+    stops: tuple[RGB, ...],
+    *,
+    style: str = BOLD,
+    fg_override: RGB | None = None,
+) -> str:
+    """Render text with a smooth per-character horizontal 24-bit background gradient."""
+    if not text:
+        return ""
+    denom = max(1, len(text) - 1)
+    parts: list[str] = []
+    for idx, ch in enumerate(text):
+        cell_bg = multi_lerp(stops, idx / denom)
+        cell_fg = fg_override if fg_override is not None else contrast_fg(cell_bg)
+        parts.append(f"{bg(cell_bg)}{fg(cell_fg)}{style}{ch}")
+    return "".join(parts) + RESET
+
+
+def solid_segment(seg_bg: RGB, text: str) -> Segment:
+    return Segment(start_bg=seg_bg, end_bg=seg_bg, body=f"{bg(seg_bg)} {text} ")
 
 
 def display_width(text: str) -> int:
@@ -157,19 +327,19 @@ def get_terminal_width(payload: dict) -> int | None:
 
 
 def wrap_segments(
-    segments: list[tuple[tuple[int, int, int], str]], max_width: int | None
-) -> list[list[tuple[tuple[int, int, int], str]]]:
+    segments: list[Segment], max_width: int | None
+) -> list[list[Segment]]:
     if not segments:
         return []
     if max_width is None:
         return [segments]
 
-    lines: list[list[tuple[tuple[int, int, int], str]]] = []
-    current: list[tuple[tuple[int, int, int], str]] = []
+    lines: list[list[Segment]] = []
+    current: list[Segment] = []
     current_width = 2
 
     for segment in segments:
-        seg_width = display_width(segment[1]) + 2
+        seg_width = display_width(segment.body)
         added = seg_width if not current else seg_width + 1
         if current and current_width + added > max_width:
             lines.append(current)
@@ -184,20 +354,20 @@ def wrap_segments(
     return lines
 
 
-def render_powerline(segments: list[tuple[tuple[int, int, int], str]]) -> str:
-    """Render contiguous Powerline segments with rounded caps and arrow transitions."""
+def render_powerline(segments: list[Segment]) -> str:
+    """Render contiguous Powerline segments with rounded caps and custom transitions."""
     if not segments:
         return ""
-    parts: list[str] = []
-    first_bg, _ = segments[0]
-    parts.append(f"{fg(first_bg)}{PL_LEFT_CAP}")
-    for idx, (seg_bg, text) in enumerate(segments):
-        parts.append(f"{bg(seg_bg)} {text} ")
+    parts: list[str] = [f"{fg(segments[0].start_bg)}{PL_LEFT_CAP}"]
+    for idx, seg in enumerate(segments):
+        parts.append(seg.body)
         if idx + 1 < len(segments):
-            next_bg, _ = segments[idx + 1]
-            parts.append(f"{RESET}{fg(seg_bg)}{bg(next_bg)}{PL_SEP}")
+            next_seg = segments[idx + 1]
+            parts.append(
+                f"{RESET}{fg(seg.end_bg)}{bg(next_seg.start_bg)}{seg.right_sep}"
+            )
         else:
-            parts.append(f"{RESET}{fg(seg_bg)}{PL_RIGHT_CAP}{RESET}")
+            parts.append(f"{RESET}{fg(seg.end_bg)}{seg.right_cap}{RESET}")
     return "".join(parts)
 
 
@@ -527,59 +697,116 @@ def build_version_text(payload: dict) -> str | None:
     return f"{fg(FG_VERSION)}{ICON_VERSION} {label}"
 
 
-def format_model_label(model: dict) -> str:
-    model_name = str(model.get("display_name") or model.get("id") or "unknown")
-    effort = str(model.get("effort") or "").strip()
-    if (
-        effort
-        and f"({effort.lower()})" not in model_name.lower()
-        and f"[{effort.lower()}]" not in model_name.lower()
-    ):
-        return f"{model_name} [{effort}]"
-    return model_name
+def resolve_model_theme(model: dict, clean_name: str) -> ModelTheme:
+    hint = f"{model.get('id') or ''} {clean_name}".lower()
+    for keyword, theme in MODEL_THEMES:
+        if re.search(rf"(?<![a-z0-9]){re.escape(keyword)}(?![a-z0-9])", hint):
+            return theme
+    return DEFAULT_MODEL_THEME
+
+
+def extract_model_and_effort(model: dict) -> tuple[str, str | None]:
+    raw_name = str(model.get("display_name") or model.get("id") or "unknown").strip()
+    raw_effort = str(model.get("effort") or "").strip()
+
+    match = EFFORT_SUFFIX_RE.search(raw_name)
+    if match:
+        if not raw_effort:
+            raw_effort = match.group(1)
+        clean_name = raw_name[: match.start()].strip() or raw_name
+    else:
+        clean_name = raw_name
+
+    if not raw_effort:
+        return clean_name, None
+    normalized = EFFORT_ALIASES.get(raw_effort.lower(), raw_effort.lower())
+    return clean_name, normalized
+
+
+def build_model_and_effort_segments(model: dict) -> list[Segment]:
+    clean_name, effort = extract_model_and_effort(model)
+    theme = resolve_model_theme(model, clean_name)
+    model_body = gradient_bg_text(
+        f" {theme.icon} {clean_name} ",
+        (theme.start, theme.end),
+        style=BOLD,
+    )
+
+    if effort is None:
+        return [Segment(start_bg=theme.start, end_bg=theme.end, body=model_body)]
+
+    effort_style = EFFORT_STYLES.get(effort)
+    if effort_style is None:
+        effort_style = EffortStyle(
+            stops=((148, 156, 196), (180, 190, 254)),
+            label=f"◈ {effort}",
+            style=BOLD,
+            fg_override=FG_MODEL,
+        )
+
+    effort_body = gradient_bg_text(
+        f" {effort_style.label} ",
+        effort_style.stops,
+        style=effort_style.style,
+        fg_override=effort_style.fg_override,
+    )
+    return [
+        Segment(
+            start_bg=theme.start,
+            end_bg=theme.end,
+            body=model_body,
+            right_sep=effort_style.in_sep,
+        ),
+        Segment(
+            start_bg=effort_style.stops[0],
+            end_bg=effort_style.stops[-1],
+            body=effort_body,
+            right_sep=effort_style.out_sep,
+            right_cap=effort_style.right_cap,
+        ),
+    ]
 
 
 def build_statusline(payload: dict) -> str:
-    segments: list[tuple[tuple[int, int, int], str]] = []
+    segments: list[Segment] = []
 
     if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
         host = socket.gethostname().split(".")[0]
-        segments.append((BG_HOST, f"{fg(FG_HOST)}{BOLD}{ICON_HOST} {host}"))
+        segments.append(
+            solid_segment(BG_HOST, f"{fg(FG_HOST)}{BOLD}{ICON_HOST} {host}")
+        )
 
     model = payload.get("model") or {}
-    segments.append(
-        (
-            BG_MODEL,
-            f"{fg(FG_MODEL)}{BOLD}{ICON_MODEL} {format_model_label(model)}",
-        )
-    )
+    segments.extend(build_model_and_effort_segments(model))
 
-    segments.append(build_state_segment(payload))
+    segments.append(solid_segment(*build_state_segment(payload)))
 
     workspace = payload.get("workspace") or {}
     cwd = workspace.get("current_dir") or payload.get("cwd") or ""
-    segments.append((BG_DIR, f"{fg(FG_DIR)}{ICON_DIR} {format_dir(cwd)}"))
+    segments.append(
+        solid_segment(BG_DIR, f"{fg(FG_DIR)}{ICON_DIR} {format_dir(cwd)}")
+    )
 
     git_info = get_git_status(cwd)
     if git_info:
-        segments.append((BG_GIT, build_git_text(git_info)))
+        segments.append(solid_segment(BG_GIT, build_git_text(git_info)))
 
     ctx = payload.get("context_window") or {}
-    segments.append((BG_CTX, build_context_text(ctx)))
-    segments.append((BG_TOKENS, build_tokens_text(ctx)))
+    segments.append(solid_segment(BG_CTX, build_context_text(ctx)))
+    segments.append(solid_segment(BG_TOKENS, build_tokens_text(ctx)))
 
     quota_text = build_quota_text(payload)
     if quota_text:
-        segments.append((BG_QUOTA, quota_text))
+        segments.append(solid_segment(BG_QUOTA, quota_text))
 
-    segments.append(build_mode_segment(payload))
+    segments.append(solid_segment(*build_mode_segment(payload)))
 
     version_text = build_version_text(payload)
     if version_text:
-        segments.append((BG_VERSION, version_text))
+        segments.append(solid_segment(BG_VERSION, version_text))
 
     now = datetime.now().strftime("%H:%M")
-    segments.append((BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
+    segments.append(solid_segment(BG_TIME, f"{fg(FG_TIME)}{ICON_CLOCK} {now}"))
 
     max_width = get_terminal_width(payload)
     return "\n".join(
