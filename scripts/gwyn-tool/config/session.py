@@ -16,6 +16,7 @@ from content.manifest import load_catalog_manifest
 from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .hubs import ContentDeck, AgentWorkbench
+from .list_local_ui import SkillLocalMatrix, RuleLocalExplorer
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
@@ -431,24 +432,14 @@ class Session:
         workflow.run()
 
     def list_local_scope(self, kind, scope_name):
-        selected = []
-        if kind == "Skill" or scope_name == "global":
-            choices = dict(AGENTS)
-            if scope_name == "project":
-                choices.pop("agy")
-            if kind == "Skill":
-                choices = {"shared": "Shared", **choices}
-            selected_indices = (
-                set(range(len(choices))) if scope_name == "global" else {0}
-            )
-            selected = self.select_agents(
-                f"{kind} / List / {scope_name.title()}",
-                choices,
-                selected_indices,
-            )
-            if not selected:
-                raise Back
-        self.list_local(kind, scope_name, selected)
+        if kind == "Skill":
+            SkillLocalMatrix(
+                self.screen, self.home, self.project, scope=scope_name
+            ).run()
+            return
+        RuleLocalExplorer(
+            self.screen, self.home, self.project, scope=scope_name
+        ).run()
 
     def list_content(self, kind):
         def mode():
