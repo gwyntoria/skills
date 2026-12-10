@@ -8,7 +8,6 @@ from contextlib import redirect_stderr, redirect_stdout
 from rules import installation
 from agents import list_installed as agent_list
 from content import list_installed
-from content.paths import SKILL_DIRECTORIES
 from content.catalog import GITHUB, Catalogs
 from content.removal import Removal
 from agents.lifecycle import Lifecycle
@@ -16,12 +15,6 @@ from content.manifest import load_catalog_manifest
 from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .hubs import ContentDeck, AgentWorkbench
-from .list_local_ui import SkillLocalMatrix, RuleLocalExplorer
-from .workflow_ui import (
-    RemoteBrowseMatrix,
-    ContentInstallWorkbench,
-    ContentRemovalWorkbench,
-)
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
@@ -50,6 +43,13 @@ from .execution import (
     node_environment,
 )
 from .selection import Selection
+from .workflow_ui import (
+    SkillInstallPlan,
+    RemoteBrowseMatrix,
+    ContentInstallWorkbench,
+    ContentRemovalWorkbench,
+)
+from .list_local_ui import SkillLocalMatrix, RuleLocalExplorer
 from .statusline_ui import StatuslineInspector
 
 
@@ -671,33 +671,14 @@ class SkillInstall(Installation):
                 failed=bool(self.errors),
             )
             return
-        home = self.session.home
-        root = self.session.project if self.scope == "project" else home
-        claude = (
-            Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
-            if self.scope == "global"
-            else root / ".claude"
-        )
-        for repo, names in self.selected.items():
-            for name in names:
-                lines.extend(
-                    [
-                        f"{repo} / {name}",
-                        f"  Shared -> {root / '.agents/skills' / name}",
-                    ]
-                )
-                if "antigravity" in self.agents:
-                    lines.append(
-                        f"  Antigravity -> {home / SKILL_DIRECTORIES['agy'] / name}"
-                    )
-                if "claude-code" in self.agents:
-                    lines.append(f"  Claude -> {claude / 'skills' / name}")
-        if self.screen.confirm(
-            "Execution plan / Skill install",
-            lines,
-            action="Install",
-            default=True,
-        ):
+        if SkillInstallPlan(
+            self.session,
+            scope=self.scope,
+            selected=self.selected,
+            agents=self.agents,
+            explicit=self.explicit,
+            errors=self.errors,
+        ).run():
             self.run_install()
 
     def run_install(self):

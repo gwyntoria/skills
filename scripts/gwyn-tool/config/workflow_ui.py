@@ -15,8 +15,8 @@ from content.paths import ANTIGRAVITY_RULES, SKILL_DIRECTORIES
 from content.catalog import GITHUB
 from content.removal import AGENTS as REMOVAL_AGENTS, Removal, skill_groups
 
-from .execution import AGENTS
 from .screen import BACK, QUIT, ENTER, Back, Quit, paint
+from .execution import AGENTS
 from .selection import Selection
 from .ui_helpers import (
     draw_box,
@@ -28,13 +28,13 @@ from .ui_helpers import (
 )
 from .list_local_ui import (
     LOCATION_SHORT,
-    LocalBucket,
     LocalItem,
+    LocalBucket,
     _scope_pill,
     _window_slice,
-    _draw_viewport_frame,
     scan_local_rules,
     scan_local_skills,
+    _draw_viewport_frame,
 )
 
 
@@ -660,6 +660,7 @@ class ContentInstallWorkbench:
             wf = SkillInstall(
                 self.session, initial_scope=self.scope, skip_scope=True
             )
+            wf.explicit = set(explicit)
             wf.selected = {
                 repo: [
                     name
@@ -825,6 +826,414 @@ class ContentInstallWorkbench:
                 return
             if self._handle_key(key):
                 return
+
+
+class SkillInstallPlan:
+    """Compact pre-flight manifest for Skill install with on-demand exact path toggle."""
+
+    def __init__(
+        self,
+        session,
+        *,
+        scope: str,
+        selected: dict[str, list[str]],
+        agents: list[str],
+        explicit: set[tuple[str, str]] | None = None,
+        errors: dict | None = None,
+    ):
+        self.session = session
+        self.screen = session.screen
+        self.scope = scope
+        self.selected = {repo: list(names) for repo, names in selected.items() if names}
+        self.agents = list(agents)
+        self.explicit = set(explicit or ())
+        self.errors = [msg for _, msg in (errors or {}).values()]
+        self.targets = self._build_targets()
+        self.status_map = self._inspect_statuses()
+
+    def _build_targets(self) -> list[tuple[str, str, str, Path]]:
+        home = self.session.home
+        root = self.session.project if self.scope == "project" else home
+        claude_root = (
+            Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+            if self.scope == "global"
+            else root / ".claude"
+        )
+        shared_label = "Shared" if "codex" in self.agents else "Shared (base)"
+        targets: list[tuple[str, str, str, Path]] = [
+            ("codex", "SHR", shared_label, root / ".agents/skills"),
+        ]
+        if "antigravity" in self.agents:
+            targets.append(
+                ("antigravity", "AGY", AGENTS["agy"], home / SKILL_DIRECTORIES["agy"])
+            )
+        if "claude-code" in self.agents:
+            targets.append(
+                ("claude-code", "CLD", AGENTS["claude"], claude_root / "skills")
+            )
+        return targets
+
+    def _inspect_statuses(self) -> dict[tuple[str, str], str]:
+        """Return (skill_name, target_key) -> 'new' | 'refresh' | 'broken'."""
+        statuses: dict[tuple[str, str], str] = {}
+        seen_names: set[str] = set()
+        for names in self.selected.values():
+            seen_names.update(names)
+        for name in seen_names:
+            for key, _, _, base_dir in self.targets:
+                dest = base_dir / name
+                if dest.is_symlink() and not dest.exists():
+                    statuses[(name, key)] = "broken"
+                elif dest.exists():
+                    statuses[(name, key)] = "refresh"
+                else:
+                    statuses[(name, key)] = "new"
+        return statuses
+
+    def _counts(self) -> tuple[int, int, int, int, int, int, dict[str, tuple[int, int, int]]]:
+        total_skills = sum(len(names) for names in self.selected.values())
+        total_repos = len(self.selected)
+        dep_count = (
+            sum(
+                1
+                for repo, names in self.selected.items()
+                for name in names
+                if (repo, name) not in self.explicit
+            )
+            if self.explicit
+            else 0
+        )
+        per_target: dict[str, list[int]] = {
+            key: [0, 0, 0] for key, _, _, _ in self.targets
+        }
+        all_new = all_refresh = all_broken = 0
+        for names in self.selected.values():
+            for name in names:
+                for key, _, _, _ in self.targets:
+                    st = self.status_map.get((name, key), "new")
+                    if st == "broken":
+                        per_target[key][2] += 1
+                        all_broken += 1
+                    elif st == "refresh":
+                        per_target[key][1] += 1
+                        all_refresh += 1
+                    else:
+                        per_target[key][0] += 1
+                        all_new += 1
+        return (
+            total_skills,
+            total_repos,
+            dep_count,
+            all_new,
+            all_refresh,
+            all_broken,
+            {k: (v[0], v[1], v[2]) for k, v in per_target.items()},
+        )
+
+    @staticmethod
+    def _impact_str(
+        new_n: int, refresh_n: int, broken_n: int, *, compact: bool = False
+    ) -> str:
+        parts: list[str] = []
+        if new_n:
+            parts.append(paint("1;32", f"+{new_n}" if compact else f"+{new_n} new"))
+        if refresh_n:
+            parts.append(
+                paint("1;33", f"↻{refresh_n}" if compact else f"↻{refresh_n} refresh")
+            )
+        if broken_n:
+            parts.append(
+                paint("1;31", f"✕{broken_n}" if compact else f"✕{broken_n} broken")
+            )
+        return "  ".join(parts)
+
+    @staticmethod
+    def _status_glyph(status: str, col_w: int = 1) -> str:
+        sym, color = {
+            "new": ("+", "1;32"),
+            "refresh": ("↻", "1;33"),
+            "broken": ("✕", "1;31"),
+        }[status]
+        return paint(color, f"{sym:^{col_w}}")
+
+    def _frame_width(self, width: int, *, show_paths: bool) -> int:
+        if show_paths:
+            return max(36, min(width, 88))
+        max_w = max(36, min(width, 78))
+        label_w = max(6, *(len(label) for _, _, label, _ in self.targets))
+        target_natural = max(
+            2 + len(code) + 2 + label_w + 2 + len(short_path(base_dir).rstrip("/") + "/") + 14
+            for _, code, label, base_dir in self.targets
+        )
+        longest_skill = max(
+            (len(name) for names in self.selected.values() for name in names),
+            default=16,
+        )
+        longest_repo = max((len(r) for r in self.selected), default=16)
+        cols_w = len(self.targets) * 5
+        matrix_natural = max(longest_skill + 10, longest_repo + 8, 28) + 2 + cols_w
+        natural = max(target_natural, matrix_natural, 62)
+        return max(36, min(max_w, natural))
+
+    def _render_header(
+        self, cap_w: int, *, show_paths: bool
+    ) -> tuple[
+        list[str],
+        tuple[int, int, int, int, int, int, dict[str, tuple[int, int, int]]],
+    ]:
+        counts = self._counts()
+        (
+            total_skills,
+            total_repos,
+            dep_count,
+            all_new,
+            all_refresh,
+            all_broken,
+            _,
+        ) = counts
+        count_txt = paint(
+            "1",
+            f"{total_skills} {'skill' if total_skills == 1 else 'skills'}, "
+            f"{total_repos} {'repo' if total_repos == 1 else 'repos'}",
+        )
+        if dep_count:
+            count_txt += paint(
+                "36", f" (+{dep_count} {'dep' if dep_count == 1 else 'deps'})"
+            )
+        impact = self._impact_str(all_new, all_refresh, all_broken)
+        summary_left = f"{count_txt}   {impact}" if impact else count_txt
+
+        view_badge = paint("2", "View ") + paint(
+            "1;96", "Paths" if show_paths else "Manifest"
+        )
+        if visible_width(summary_left) + visible_width(view_badge) + 2 <= cap_w:
+            gap = cap_w - visible_width(summary_left) - visible_width(view_badge)
+            lines = [summary_left + (" " * gap) + view_badge]
+        elif visible_width(summary_left) <= cap_w:
+            lines = [summary_left]
+        else:
+            if visible_width(count_txt) + visible_width(view_badge) + 2 <= cap_w:
+                gap = cap_w - visible_width(count_txt) - visible_width(view_badge)
+                first = count_txt + (" " * gap) + view_badge
+            else:
+                first = count_txt
+            lines = [first]
+            if impact:
+                lines.append(impact)
+
+        if self.scope == "project":
+            proj = truncate_plain(short_path(self.session.project), max(12, cap_w - 9))
+            lines.append(f"{paint('2', 'Project')}  {proj}")
+        for err in self.errors:
+            lines.append(paint("33", f"! {truncate_plain(err, max(12, cap_w - 2))}"))
+        return lines, counts
+
+    def _render_manifest(self, width: int) -> list[str]:
+        cap_w = self._frame_width(width, show_paths=False)
+        lines, counts = self._render_header(cap_w, show_paths=False)
+        _, _, dep_count, all_new, all_refresh, all_broken, per_target = counts
+
+        # Targets directory map (factored out once)
+        lines.append("")
+        lines.append(paint("1", "Targets"))
+        label_w = max(6, *(len(label) for _, _, label, _ in self.targets))
+        for key, code, label, base_dir in self.targets:
+            dir_str = short_path(base_dir).rstrip("/") + "/"
+            t_new, t_ref, t_brk = per_target[key]
+            impact = self._impact_str(t_new, t_ref, t_brk, compact=True)
+            prefix = f"  {paint('1;36', code)}  {pad_ansi(paint('1', label), label_w)}  "
+            prefix_w = 2 + len(code) + 2 + label_w + 2
+            if cap_w >= 54 and impact:
+                imp_w = visible_width(impact)
+                path_w = max(12, cap_w - prefix_w - imp_w - 2)
+                path_txt = truncate_plain(dir_str, path_w)
+                row_left = prefix + path_txt
+                gap = max(2, cap_w - visible_width(row_left) - imp_w)
+                lines.append(row_left + (" " * gap) + impact)
+            else:
+                path_w = max(12, cap_w - prefix_w)
+                lines.append(prefix + truncate_plain(dir_str, path_w))
+
+        # Grouped skill × target diff matrix
+        lines.append("")
+        col_w = 5
+        cols_w = len(self.targets) * col_w
+        name_col_w = max(14, cap_w - cols_w - 2)
+        col_hdr = "".join(f"{code:^{col_w}}" for _, code, _, _ in self.targets)
+        rule = paint("2", "─" * cap_w)
+        lines.append(
+            f"{pad_ansi(paint('1', 'Skills'), name_col_w)}  {paint('1;36', col_hdr)}"
+        )
+        lines.append(rule)
+
+        for repo_idx, (repo, names) in enumerate(self.selected.items()):
+            if repo_idx:
+                lines.append("")
+            repo_txt = truncate_plain(repo, max(10, cap_w - 8))
+            lines.append(
+                f"{paint('1;36', '▸')} {paint('1', repo_txt)}  {paint('2', str(len(names)))}"
+            )
+            for name in names:
+                is_dep = bool(self.explicit) and (repo, name) not in self.explicit
+                if is_dep:
+                    name_max = max(8, name_col_w - 7)
+                    left_raw = f"  {truncate_plain(name, name_max)}"
+                    gap = max(2, name_col_w - visible_width(left_raw) - 3)
+                    left_cell = left_raw + (" " * gap) + paint("36", "dep")
+                else:
+                    name_max = max(8, name_col_w - 2)
+                    left_cell = pad_ansi(
+                        f"  {truncate_plain(name, name_max)}", name_col_w
+                    )
+                cells = "".join(
+                    self._status_glyph(
+                        self.status_map.get((name, key), "new"), col_w
+                    )
+                    for key, _, _, _ in self.targets
+                )
+                lines.append(f"{left_cell}  {cells}")
+
+        lines.append(rule)
+        legend_parts: list[str] = []
+        if all_new:
+            legend_parts.append(f"{paint('1;32', '+')} new")
+        if all_refresh:
+            legend_parts.append(f"{paint('1;33', '↻')} refresh")
+        if all_broken:
+            legend_parts.append(f"{paint('1;31', '✕')} broken link")
+        if dep_count:
+            legend_parts.append(f"{paint('36', 'dep')} auto-dep")
+        if legend_parts:
+            legend = "   ".join(legend_parts)
+            lines.append(
+                legend
+                if visible_width(legend) <= cap_w
+                else "  ".join(legend_parts)
+            )
+        lines.append("")
+        return lines
+
+    def _render_paths(self, width: int) -> list[str]:
+        cap_w = self._frame_width(width, show_paths=True)
+        lines, _ = self._render_header(cap_w, show_paths=True)
+        rule = paint("2", "─" * cap_w)
+        lines.append(rule)
+        for repo_idx, (repo, names) in enumerate(self.selected.items()):
+            if repo_idx:
+                lines.append("")
+            repo_txt = truncate_plain(repo, max(10, cap_w - 8))
+            lines.append(
+                f"{paint('1;36', '▸')} {paint('1', repo_txt)}  {paint('2', str(len(names)))}"
+            )
+            for name in names:
+                is_dep = bool(self.explicit) and (repo, name) not in self.explicit
+                dep_txt = f"  {paint('36', 'dep')}" if is_dep else ""
+                lines.append(
+                    f"  {paint('1', truncate_plain(name, max(10, cap_w - 8)))}{dep_txt}"
+                )
+                for key, code, _, base_dir in self.targets:
+                    st = self.status_map.get((name, key), "new")
+                    glyph = self._status_glyph(st, 1)
+                    full = truncate_plain(
+                        short_path(base_dir / name), max(10, cap_w - 11)
+                    )
+                    lines.append(f"    {glyph} {paint('36', code)}  {full}")
+        lines.append(rule)
+        lines.append("")
+        return lines
+
+    def run(self) -> bool:
+        selected = True
+        show_paths = False
+        offset = 0
+        title = f"Execution plan / Skill install  {_scope_pill(self.scope)}"
+
+        while True:
+            height, columns = self.screen.window.getmaxyx()
+            width = columns - 1
+            if height < 7 or width < 32:
+                self.screen.display(
+                    "Resize terminal", [], "Esc Back  │  q Exit"
+                )
+                self.screen.navigate(self.screen.key())
+                continue
+
+            lines = (
+                self._render_paths(width)
+                if show_paths
+                else self._render_manifest(width)
+            )
+            view_hint = "v Manifest" if show_paths else "v Paths"
+            base_footer = f"←→ Choose  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
+            scroll_footer = f"←→ Choose  │  ↑↓ Scroll  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
+            body_h = max(
+                1,
+                self.screen.body_height(
+                    action_rows=1,
+                    footer_rows=self.screen.footer_row_count(scroll_footer),
+                ),
+            )
+            overflow = len(lines) > body_h
+            footer = scroll_footer if overflow else base_footer
+            body_h = max(
+                1,
+                self.screen.body_height(
+                    action_rows=1,
+                    footer_rows=self.screen.footer_row_count(footer),
+                ),
+            )
+            max_offset = max(0, len(lines) - body_h)
+            offset = max(0, min(offset, max_offset))
+
+            primary = paint("1;96", "▸ 1. Install") if selected else "  1. Install"
+            secondary = "  2. Cancel" if selected else paint("1;96", "▸ 2. Cancel")
+            actions = f"{primary}    {secondary}"
+            if overflow:
+                up = "▲" if offset > 0 else " "
+                dn = "▼" if offset < max_offset else " "
+                end_row = min(len(lines), offset + body_h)
+                scroll_tag = paint("2", f"{up} {dn}  {offset + 1}-{end_row}/{len(lines)}")
+                cap_w = self._frame_width(width, show_paths=show_paths)
+                if visible_width(actions) + visible_width(scroll_tag) + 2 <= cap_w:
+                    gap = cap_w - visible_width(actions) - visible_width(scroll_tag)
+                    actions = actions + (" " * gap) + scroll_tag
+
+            self.screen.display(
+                title,
+                lines,
+                footer,
+                offset=offset,
+                actions=actions,
+            )
+
+            key = self.screen.key()
+            if key in ENTER:
+                return selected
+            if key in BACK:
+                raise Back
+            if key in QUIT:
+                raise Quit
+            if key in (curses.KEY_LEFT, curses.KEY_RIGHT, 9, curses.KEY_BTAB):
+                selected = not selected
+            elif key in (ord("y"), ord("Y")):
+                return True
+            elif key in (ord("n"), ord("N")):
+                return False
+            elif key in (ord("v"), ord("V")):
+                show_paths = not show_paths
+                offset = 0
+            elif key in (curses.KEY_UP, ord("k")):
+                offset = max(0, offset - 1)
+            elif key in (curses.KEY_DOWN, ord("j")):
+                offset = min(max_offset, offset + 1)
+            elif key == curses.KEY_PPAGE:
+                offset = max(0, offset - body_h)
+            elif key == curses.KEY_NPAGE:
+                offset = min(max_offset, offset + body_h)
+            elif key == curses.KEY_HOME:
+                offset = 0
+            elif key == curses.KEY_END:
+                offset = max_offset
 
 
 # ──────────────────────────────────────────────────────────────────────────────
