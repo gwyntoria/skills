@@ -398,9 +398,14 @@ class Session:
         if not selected:
             return
 
+        uninstall = action == "Uninstall"
+        packages = (
+            (*PI_PACKAGES, PI_POWERLINE_PACKAGE) if uninstall else PI_PACKAGES
+        )
+
         def apply(execution):
             for agent in selected:
-                spec = BUNDLED_STATUSLINES.get(agent)
+                spec = BUNDLED_STATUSLINES.get(agent) if uninstall else None
                 statusline = (
                     tuple(
                         str(self.root / variant.source)
@@ -417,7 +422,7 @@ class Session:
                         agent,
                         command_paths(agent),
                         statusline,
-                        (*PI_PACKAGES, PI_POWERLINE_PACKAGE),
+                        packages,
                         execution,
                     )
                     if not operation.execute():

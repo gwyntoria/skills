@@ -640,9 +640,7 @@ class Lifecycle:
         if spec.cache:
             cache = join(self.home, spec.cache)
             self.add(
-                self.required if self.uninstall else self.optional,
-                cache,
-                "Reset statusline usage high-water mark",
+                self.required, cache, "Reset statusline usage high-water mark"
             )
         if (
             self.covered_by_directory(script)
@@ -651,10 +649,6 @@ class Lifecycle:
         ):
             return
         if not self.owns_statusline(script):
-            if not self.uninstall:
-                self.warn(
-                    f"Statusline ownership could not be verified {show(script)}"
-                )
             return
         self.statusline_removal(spec, script, settings_path)
 
@@ -1194,13 +1188,9 @@ class Lifecycle:
             self.pi_session_cleanup()
         if self.agent == "agy":
             self.agy_session_cleanup()
-            if not self.uninstall:
-                self.statusline()
-        if self.agent == "claude":
-            if not self.uninstall:
-                self.claude_old_versions()
-                self.claude_session_cleanup()
-            self.statusline()
+        if self.agent == "claude" and not self.uninstall:
+            self.claude_old_versions()
+            self.claude_session_cleanup()
         if self.agent == "pi" and executable:
             self.pi_packages(
                 managed.launcher if managed else executable, self.configured
@@ -1223,6 +1213,8 @@ class Lifecycle:
             )
         self.collect_cleanup(executable, managed)
         if self.uninstall:
+            if self.agent == "claude":
+                self.statusline()
             self.collect_uninstall(executable)
         else:
             preview = list(self.warnings)
