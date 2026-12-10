@@ -29,9 +29,7 @@ The scripts modify the specified files in place. A nonzero exit means a file or 
 
 ## Check Markdown references and images
 
-- Use numeric footnote markers such as `[^1]` for external sources. Number sources by first citation, then reuse each number for later citations of the same source. Fix named markers, duplicate numbers for the same source, and markers without matching reference entries.
-- End the note with a `## References` section. Order entries by citation number using `1. [^1]: Author, [Title](URL), year.` for the first entry. Add a short description when useful.
-- Store note images at `./assets/<note-stem>/<image-name>.png` relative to the note, where `<note-stem>` is the filename without `.md`. Use that relative path in the Markdown image link and confirm it resolves to the image. If you move an image to fix its path, update affected links.
+After formatting, consult [Markdown references and images](references/markdown-references-and-images.md) only if you need to check citation footnotes, reference entries, or embedded images in an edited Markdown note.
 
 ## Sign-off
 
