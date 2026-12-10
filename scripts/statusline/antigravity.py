@@ -18,6 +18,7 @@ RGB = tuple[int, int, int]
 RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
+NO_BOLD = "\033[22m"
 ITALIC = "\033[3m"
 UNDERLINE = "\033[4m"
 
@@ -62,15 +63,16 @@ FG_TIME = (166, 173, 200)
 
 BG_MODEL = (203, 166, 247)  # Mauve
 FG_MODEL = (24, 24, 37)
-BG_STATE_IDLE = (166, 227, 161)  # Green
-BG_STATE_WORK = (249, 226, 175)  # Yellow
-BG_STATE_TOOL = (250, 179, 135)  # Peach
-BG_STATE_REVIEW = (137, 220, 235)  # Sky
-BG_STATE_AUTH = (116, 199, 236)  # Sapphire
-BG_STATE_ERROR = (243, 139, 168)  # Red
-BG_STATE_CONFIRM = (235, 160, 172)  # Maroon
-BG_STATE_OTHER = (180, 190, 254)  # Lavender
-FG_STATE = (24, 24, 37)
+BG_STATE = (30, 30, 46)  # Base
+FG_STATE_IDLE = (166, 227, 161)  # Green
+FG_STATE_WORK = (249, 226, 175)  # Yellow
+FG_STATE_TOOL = (250, 179, 135)  # Peach
+FG_STATE_REVIEW = (137, 220, 235)  # Sky
+FG_STATE_AUTH = (116, 199, 236)  # Sapphire
+FG_STATE_ERROR = (243, 139, 168)  # Red
+FG_STATE_CONFIRM = (235, 160, 172)  # Maroon
+FG_STATE_OTHER = (180, 190, 254)  # Lavender
+FG_STATE_SEP = (88, 91, 112)  # Surface2
 BG_CTX = (49, 50, 68)
 FG_CTX = (205, 214, 244)
 BG_TOKENS = (69, 71, 90)
@@ -616,7 +618,7 @@ def build_quota_text(payload: dict) -> str | None:
     return f" {fg(FG_MUTED)}· ".join(parts)
 
 
-def build_state_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
+def build_state_segment(payload: dict) -> tuple[RGB, str]:
     raw_state = payload.get("agent_state")
     state = (
         raw_state.strip()
@@ -624,20 +626,22 @@ def build_state_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
         else "idle"
     )
     if payload.get("tool_confirmation_pending") is True:
-        state_bg, state_icon, label = BG_STATE_CONFIRM, ICON_CONFIRM, "confirm"
+        state_key = "confirm"
+        accent, state_icon, label = FG_STATE_CONFIRM, ICON_CONFIRM, "confirm"
     else:
+        state_key = state.lower()
         state_map = {
-            "idle": (BG_STATE_IDLE, ICON_IDLE, "idle"),
-            "working": (BG_STATE_WORK, ICON_WORK, "work"),
-            "thinking": (BG_STATE_WORK, ICON_WORK, "think"),
-            "tool_use": (BG_STATE_TOOL, ICON_TOOL, "tool"),
-            "reviewing": (BG_STATE_REVIEW, ICON_REVIEW, "review"),
-            "authenticating": (BG_STATE_AUTH, ICON_AUTH, "auth"),
-            "initializing": (BG_STATE_OTHER, ICON_OTHER, "init"),
-            "error": (BG_STATE_ERROR, ICON_ERROR, "err"),
+            "idle": (FG_STATE_IDLE, ICON_IDLE, "idle"),
+            "working": (FG_STATE_WORK, ICON_WORK, "work"),
+            "thinking": (FG_STATE_WORK, ICON_WORK, "think"),
+            "tool_use": (FG_STATE_TOOL, ICON_TOOL, "tool"),
+            "reviewing": (FG_STATE_REVIEW, ICON_REVIEW, "review"),
+            "authenticating": (FG_STATE_AUTH, ICON_AUTH, "auth"),
+            "initializing": (FG_STATE_OTHER, ICON_OTHER, "init"),
+            "error": (FG_STATE_ERROR, ICON_ERROR, "err"),
         }
-        state_bg, state_icon, label = state_map.get(
-            state.lower(), (BG_STATE_OTHER, ICON_OTHER, state)
+        accent, state_icon, label = state_map.get(
+            state_key, (FG_STATE_OTHER, ICON_OTHER, state)
         )
 
     extras: list[str] = []
@@ -656,10 +660,12 @@ def build_state_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
     if task_count > 0:
         extras.append(f"{task_count} bg")
 
-    text = f"{state_icon} {label}"
+    weight = BOLD if state_key != "idle" else ""
+    body = f"{fg(accent)}{BOLD}{state_icon} {NO_BOLD}{fg(accent)}{weight}{label}"
     if extras:
-        text += " · " + " · ".join(extras)
-    return state_bg, f"{fg(FG_STATE)}{BOLD}{text}"
+        sep = f" {fg(FG_STATE_SEP)}· {fg(FG_MUTED)}"
+        body += f"{NO_BOLD}{sep}{sep.join(extras)}"
+    return BG_STATE, body
 
 
 def build_mode_segment(payload: dict) -> tuple[tuple[int, int, int], str]:
