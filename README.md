@@ -23,7 +23,7 @@
 | [`scan-codebase`](skills/work/scan-codebase/SKILL.md) | 阅读实现代码前，先从 Git 历史判断仓库阶段与风险区域 | 当前阶段判断、风险地图和代码阅读顺序 |
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 代码运行流程、关键概念、文件地图和注意事项 |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 带来源引用和置信度分级的调查结果，区分证据、推断和未知 |
-| [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查，并检查 Markdown 脚注和图片路径 |
+| [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查脚本 |
 
 ### writing
 
@@ -118,6 +118,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | --- | --- |
 | [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
 | [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
+| [`markdown-references-and-images.md`](rules/markdown-references-and-images.md) | 按项目安装，统一 Markdown 笔记的来源脚注、`References` 条目和图片路径 |
 
 ## Scripts
 

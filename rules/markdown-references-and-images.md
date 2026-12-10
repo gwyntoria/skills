@@ -1,5 +1,7 @@
 # Check Markdown references and images
 
+Apply the relevant checks when editing Markdown notes that cite external sources or embed images.
+
 ## Source citations
 
 - Cite external sources with numeric footnote markers such as `[^1]`. Assign numbers in order of first citation and reuse the same number each time you cite that source. Skip markers shown as literal examples in code spans or fenced code blocks.
