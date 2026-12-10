@@ -66,6 +66,11 @@
       {
         "repository": "titanwings/distilly",
         "kind": "github_archive"
+      },
+      {
+        "repository": "anthropics/skills",
+        "kind": "github_archive",
+        "defaults": ["frontend-design"]
       }
     ]
   },
