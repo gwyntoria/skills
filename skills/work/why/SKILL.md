@@ -1,6 +1,6 @@
 ---
 name: why
-description: "Investigate code design rationale, historical decisions, tradeoffs, and the background of fixes. Uses source history, issues, design documents, and relevant error records to return cited findings with calibrated confidence. Use how for runtime behavior."
+description: "Investigate code design rationale, historical decisions, tradeoffs, and the background of fixes. Uses source history, issues, design documents, and relevant error records to return cited findings with calibrated confidence. Use `how` skill for runtime behavior."
 disable-model-invocation: true
 ---
 
