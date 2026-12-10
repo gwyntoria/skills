@@ -16,7 +16,7 @@ final_check_extend_path
 
 result=0
 if ! command -v markdownlint-cli2 >/dev/null; then
-    printf 'markdownlint-cli2 is missing. Install it with:\n  npm install --global markdownlint-cli2\n' >&2
+    printf 'markdownlint-cli2 is missing.\n' >&2
     result=1
 fi
 files=()
@@ -69,8 +69,7 @@ if ! command -v textlint >/dev/null ||
     ! lint_config=$(textlint --config textlint.json --print-config) ||
     [[ $lint_config != *'"ja-space-between-half-and-full-width"'* ||
         $lint_config != *'"zh-half-and-full-width-bracket"'* ]]; then
-    printf '%s\n' 'textlint or a required rule is unavailable. Install them with:' \
-        '  npm install --global textlint textlint-rule-ja-space-between-half-and-full-width textlint-rule-zh-half-and-full-width-bracket' >&2
+    printf 'textlint or a required rule is unavailable.\n' >&2
     textlint_available=0
     result=1
 fi

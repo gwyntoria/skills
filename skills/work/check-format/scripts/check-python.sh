@@ -24,12 +24,7 @@ source "$script_dir/lib/path.sh" || exit 1
 final_check_extend_path
 
 if ! command -v ruff >/dev/null; then
-    printf 'Ruff is missing. Install it with:\n' >&2
-    case $OSTYPE in
-    darwin*) printf '  brew install ruff\n' >&2 ;;
-    msys* | cygwin* | mingw*) printf '  winget install --id astral-sh.ruff -e\n' >&2 ;;
-    *) printf '  curl -LsSf https://astral.sh/ruff/install.sh | sh\n' >&2 ;;
-    esac
+    printf 'Ruff is missing.\n' >&2
     exit 1
 fi
 

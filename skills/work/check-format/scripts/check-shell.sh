@@ -44,11 +44,6 @@ for tool in shfmt shellcheck; do
 done
 if ((${#missing[@]})); then
     printf 'Missing tools: %s\n' "${missing[*]}" >&2
-    if [[ $OSTYPE == darwin* ]]; then
-        printf '  brew install %s\n' "${missing[*]}" >&2
-    else
-        printf '  Ubuntu/WSL: sudo apt update && sudo apt install %s\n' "${missing[*]}" >&2
-    fi
 fi
 
 shebang_pattern='^#![[:blank:]]*([^[:blank:]]*/)?(env[[:blank:]]+(-S[[:blank:]]+)?)?(bash|sh|dash)([[:space:]]|$)'

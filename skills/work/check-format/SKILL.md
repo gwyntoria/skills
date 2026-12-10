@@ -25,7 +25,7 @@ bash "$skill_dir/scripts/check-markdown.sh" -- "README.md" "docs/notes.md"
 
 Set `skill_dir` to the directory containing this `SKILL.md`. Group Shell files with different explicit dialect or indentation requirements into separate calls. Pass every changed sourced file directly to the Shell script so ShellCheck can report its own diagnostics.
 
-The scripts modify the specified files in place. A nonzero exit means a file or check could not be processed, a tool or rule was missing, or diagnostics remain. If a tool is unavailable, the script prints an installation command and continues with the checks it can run. If the project pins a version, use that version. Resolve issues caused by your changes and rerun the relevant script.
+The scripts modify the specified files in place. A nonzero exit means a file or check could not be processed, a tool or rule was missing, or diagnostics remain. The scripts report missing dependencies and continue with the checks they can run. If the project pins a version, use that version. Resolve issues caused by your changes and rerun the relevant script.
 
 ## Check Markdown references and images
 
@@ -40,11 +40,11 @@ status: check-format blocked — markdownlint-cli2 is missing
 scope: 1 file — README.md
 verification:
 - bash "$skill_dir/scripts/check-markdown.sh" -- "README.md" → exit 1
-  - markdownlint-cli2 → blocked (tool missing; install: npm install --global markdownlint-cli2)
+  - markdownlint-cli2 → blocked (tool missing)
   - textlint → pass
 - Markdown image paths → pass (linked files exist)
 ```
 
 - `status` uses `fail` when a check found a problem that remains in the changed files, `blocked` when a prerequisite prevented an applicable check and no file problem remains, or `pass` when all applicable checks passed. Include any blockers in `verification` even when the overall status is `fail`.
 - `scope` counts distinct in-scope files, including files whose checks were blocked. Name the files here or in the verification entries.
-- `verification` records each applicable check's latest result. For scripts, include the command, exit code, and any remaining diagnostic or blocker with the affected paths. When a tool or required rule is missing, include the installation command printed by the script (adjusted for any project-pinned version) in that blocker entry. Use the output to classify a nonzero exit and report the subcheck results it establishes. For manual checks, name what you inspected and what you found. Omit inapplicable checks.
+- `verification` records each applicable check's latest result. For scripts, include the command, exit code, and any remaining diagnostic or blocker with the affected paths. Use the output to classify a nonzero exit and report the subcheck results it establishes. For manual checks, name what you inspected and what you found. Omit inapplicable checks.
