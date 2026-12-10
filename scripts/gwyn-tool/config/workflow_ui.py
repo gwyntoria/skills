@@ -1475,7 +1475,7 @@ class RemoteBrowseMatrix:
             else ""
         )
         top_left = (
-            f"{paint('1;30;46', f' Source[s]: {src_lbl} ')}  "
+            f"{paint('1;30;46', f' Source[Tab]: {src_lbl} ')}  "
             f"{paint('1;30;47', f' Status[f]: {st_lbl} ')}  "
             f"{paint('2', f'{len(rows)} remote')}{q_pill}"
         )
@@ -1604,10 +1604,15 @@ class RemoteBrowseMatrix:
         self.event = paint("36", "Returned from Install; refreshed local coverage.")
 
     def _handle_key(self, key: int):
-        if key in (ord("s"), ord("S")) and len(self.sources) > 1:
-            self.source_index = (self.source_index + 1) % len(self.sources)
-            self.cursor = 0
-            return
+        if len(self.sources) > 1:
+            if key in (curses.KEY_RIGHT, 9, ord("s"), ord("S")):
+                self.source_index = (self.source_index + 1) % len(self.sources)
+                self.cursor = 0
+                return
+            if key in (curses.KEY_LEFT, curses.KEY_BTAB):
+                self.source_index = (self.source_index - 1) % len(self.sources)
+                self.cursor = 0
+                return
         if key in (ord("f"), ord("F")):
             self.status_index = (self.status_index + 1) % len(self.STATUS_FILTERS)
             self.cursor = 0
@@ -1654,7 +1659,7 @@ class RemoteBrowseMatrix:
     def _draw(self):
         title = f"{self.kind} / Browse Remote  ·  {_scope_pill(self.scope)}"
         footer = (
-            "↑↓ Row  │  s Source  │  f Status  │  Space Queue  │  "
+            "↑↓ Row  │  ←→/Tab/s Source  │  f Status  │  Space Queue  │  "
             "Enter Install  │  g Scope  │  r Refresh  │  Esc Back  │  q Exit"
         )
         _draw_viewport_frame(
