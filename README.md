@@ -19,7 +19,6 @@
 
 | Skill | 适用场景 | 主要输出 |
 | --- | --- | --- |
-| [`daily-weekly-reporting`](skills/work/daily-weekly-reporting/SKILL.md) | 根据 Git 记录编写中文日报、周报或工作总结 | 区分已提交成果、未提交进展和待验证事项的工作报告 |
 | [`maintain-changelog`](skills/work/maintain-changelog/SKILL.md) | 按 Keep a Changelog 规范编写、更新或审核版本记录 | 有证据支撑的版本条目或分级审核结果 |
 | [`scan-codebase`](skills/work/scan-codebase/SKILL.md) | 阅读实现代码前，先从 Git 历史判断仓库阶段与风险区域 | 当前阶段判断、风险地图和代码阅读顺序 |
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 代码运行流程、关键概念、文件地图和注意事项 |
@@ -57,10 +56,6 @@ $how 解释这个子系统的入口、数据流和模块分工
 
 ```text
 $why 这个超时阈值被设为当前值？
-```
-
-```text
-$daily-weekly-reporting 日报/周报
 ```
 
 ```text
@@ -112,6 +107,10 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 - `maintain-changelog` 参考 [keep a changelog](https://keepachangelog.com/en/1.1.0/) 中的编写规则。
 - `scan-codebase` 参考 [The Git Commands I Run Before Reading Any Code](https://piechowski.io/post/git-commands-before-reading-code/) 中提到的 git 命令，适合接手新代码库时运行，了解仓库现状。
 - `how` 与 `why` 参考 [poteto](https://x.com/poteto) 为 Cursor 创建的 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 中的 `how` 与 `why`。
+
+### 已归档
+
+- 根据 Git 记录编写中文日报、周报或工作总结。[`daily-weekly-reporting`](archive/skills/daily-weekly-reporting/SKILL.archived.md)
 
 ## Rules
 
