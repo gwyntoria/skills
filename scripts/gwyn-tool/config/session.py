@@ -44,6 +44,7 @@ from .execution import (
 )
 from .selection import Selection
 from .workflow_ui import (
+    RuleInstallPlan,
     SkillInstallPlan,
     RemoteBrowseMatrix,
     ContentInstallWorkbench,
@@ -1004,36 +1005,18 @@ class RuleInstall(Installation):
                 "Rule / Install", ["No installation targets selected."]
             )
             return
-        lines = []
-        for group, name in self.selected:
-            paths = installation.destinations(
-                self.session.home,
-                self.session.project,
-                self.scope,
-                self.agents,
-                name,
-            )
-            if group == "Waza":
-                origin = f"{self.session.manifest.waza_repository} @ {self.waza_ref()} / rules/{name.removeprefix('waza-')}.md"
-            elif self.session.mode == "archive":
-                origin = f"{self.session.manifest.gwyntoria_repository} @ main / rules/{name}.md"
-            else:
-                origin = str(self.session.root / "rules" / f"{name}.md")
-            lines.extend(
-                [
-                    f"Rule source: {origin}",
-                    *[
-                        f"  {target} -> {path}"
-                        for target, path in paths.items()
-                    ],
-                ]
-            )
-        if self.screen.confirm(
-            "Execution plan / Rule install",
-            lines,
-            action="Install",
-            default=True,
-        ):
+        waza_ref = (
+            self.waza_ref()
+            if self.waza and any(group == "Waza" for group, _ in self.selected)
+            else ""
+        )
+        if RuleInstallPlan(
+            self.session,
+            scope=self.scope,
+            selected=self.selected,
+            agents=self.agents,
+            waza_ref=waza_ref,
+        ).run():
             self.run_install()
 
     def run_install(self):

@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from rules import installation
 from agents import list_installed as agent_list
-from content.paths import ANTIGRAVITY_RULES, SKILL_DIRECTORIES
+from content.paths import ANTIGRAVITY_RULES, SKILL_DIRECTORIES, entry_stat
 from content.catalog import GITHUB
 from content.removal import AGENTS as REMOVAL_AGENTS, Removal, skill_groups
 
@@ -828,8 +828,122 @@ class ContentInstallWorkbench:
                 return
 
 
-class SkillInstallPlan:
+class _InstallPlanScreen:
+    """Shared interactive confirm loop for Skill and Rule execution plans."""
+
+    def _plan_title(self) -> str:
+        raise NotImplementedError
+
+    def _frame_width(self, width: int, *, show_paths: bool) -> int:
+        raise NotImplementedError
+
+    def _render_manifest(self, width: int) -> list[str]:
+        raise NotImplementedError
+
+    def _render_paths(self, width: int) -> list[str]:
+        raise NotImplementedError
+
+    def run(self) -> bool:
+        selected = True
+        show_paths = False
+        offset = 0
+        title = self._plan_title()
+
+        while True:
+            height, columns = self.screen.window.getmaxyx()
+            width = columns - 1
+            if height < 7 or width < 32:
+                self.screen.display(
+                    "Resize terminal", [], "Esc Back  │  q Exit"
+                )
+                self.screen.navigate(self.screen.key())
+                continue
+
+            lines = (
+                self._render_paths(width)
+                if show_paths
+                else self._render_manifest(width)
+            )
+            view_hint = "v Manifest" if show_paths else "v Paths"
+            base_footer = f"←→ Choose  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
+            scroll_footer = f"←→ Choose  │  ↑↓ Scroll  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
+            body_h = max(
+                1,
+                self.screen.body_height(
+                    action_rows=1,
+                    footer_rows=self.screen.footer_row_count(scroll_footer),
+                ),
+            )
+            overflow = len(lines) > body_h
+            footer = scroll_footer if overflow else base_footer
+            body_h = max(
+                1,
+                self.screen.body_height(
+                    action_rows=1,
+                    footer_rows=self.screen.footer_row_count(footer),
+                ),
+            )
+            max_offset = max(0, len(lines) - body_h)
+            offset = max(0, min(offset, max_offset))
+
+            primary = paint("1;96", "▸ 1. Install") if selected else "  1. Install"
+            secondary = "  2. Cancel" if selected else paint("1;96", "▸ 2. Cancel")
+            actions = f"{primary}    {secondary}"
+            if overflow:
+                up = "▲" if offset > 0 else " "
+                dn = "▼" if offset < max_offset else " "
+                end_row = min(len(lines), offset + body_h)
+                scroll_tag = paint(
+                    "2", f"{up} {dn}  {offset + 1}-{end_row}/{len(lines)}"
+                )
+                cap_w = self._frame_width(width, show_paths=show_paths)
+                if visible_width(actions) + visible_width(scroll_tag) + 2 <= cap_w:
+                    gap = cap_w - visible_width(actions) - visible_width(scroll_tag)
+                    actions = actions + (" " * gap) + scroll_tag
+
+            self.screen.display(
+                title,
+                lines,
+                footer,
+                offset=offset,
+                actions=actions,
+            )
+
+            key = self.screen.key()
+            if key in ENTER:
+                return selected
+            if key in BACK:
+                raise Back
+            if key in QUIT:
+                raise Quit
+            if key in (curses.KEY_LEFT, curses.KEY_RIGHT, 9, curses.KEY_BTAB):
+                selected = not selected
+            elif key in (ord("y"), ord("Y")):
+                return True
+            elif key in (ord("n"), ord("N")):
+                return False
+            elif key in (ord("v"), ord("V")):
+                show_paths = not show_paths
+                offset = 0
+            elif key in (curses.KEY_UP, ord("k")):
+                offset = max(0, offset - 1)
+            elif key in (curses.KEY_DOWN, ord("j")):
+                offset = min(max_offset, offset + 1)
+            elif key == curses.KEY_PPAGE:
+                offset = max(0, offset - body_h)
+            elif key == curses.KEY_NPAGE:
+                offset = min(max_offset, offset + body_h)
+            elif key == curses.KEY_HOME:
+                offset = 0
+            elif key == curses.KEY_END:
+                offset = max_offset
+
+
+class SkillInstallPlan(_InstallPlanScreen):
     """Compact pre-flight manifest for Skill install with on-demand exact path toggle."""
+
+    def _plan_title(self) -> str:
+        return f"Execution plan / Skill install  {_scope_pill(self.scope)}"
 
     def __init__(
         self,
@@ -1142,98 +1256,399 @@ class SkillInstallPlan:
         lines.append("")
         return lines
 
-    def run(self) -> bool:
-        selected = True
-        show_paths = False
-        offset = 0
-        title = f"Execution plan / Skill install  {_scope_pill(self.scope)}"
 
-        while True:
-            height, columns = self.screen.window.getmaxyx()
-            width = columns - 1
-            if height < 7 or width < 32:
-                self.screen.display(
-                    "Resize terminal", [], "Esc Back  │  q Exit"
+class RuleInstallPlan(_InstallPlanScreen):
+    """Compact pre-flight manifest for Rule install with on-demand exact path toggle."""
+
+    def __init__(
+        self,
+        session,
+        *,
+        scope: str,
+        selected: list[tuple[str, str]],
+        agents: list[str],
+        waza_ref: str = "",
+    ):
+        self.session = session
+        self.screen = session.screen
+        self.scope = scope
+        self.selected = list(selected)
+        self.agents = list(agents)
+        self.waza_ref = waza_ref
+        self.grouped = self._group_selected()
+        self.targets = self._build_targets()
+        self.warnings = self._collect_warnings()
+        self.dest_map, self.status_map = self._inspect_statuses()
+
+    def _plan_title(self) -> str:
+        return f"Execution plan / Rule install  {_scope_pill(self.scope)}"
+
+    def _group_selected(self) -> dict[str, list[str]]:
+        grouped: dict[str, list[str]] = {}
+        for group, name in self.selected:
+            grouped.setdefault(group, []).append(name)
+        return grouped
+
+    def _build_targets(self) -> list[tuple[str, str, str, str]]:
+        """Return (key, short_code, label, display_destination)."""
+        home = self.session.home
+        if self.scope == "project":
+            dest = short_path(self.session.project / "docs/rules").rstrip("/") + "/"
+            return [("project", LOCATION_SHORT["project"], "Project", dest)]
+
+        all_names = [name for _, name in self.selected]
+        only_agent_behavior = bool(all_names) and all(
+            n == "agent-behavior" for n in all_names
+        )
+        claude_dest = (
+            short_path(home / ".claude/CLAUDE.md")
+            if only_agent_behavior
+            else short_path(home / ".claude/rules").rstrip("/") + "/"
+        )
+        defs = {
+            "codex": (
+                "codex",
+                LOCATION_SHORT["codex"],
+                AGENTS["codex"],
+                short_path(home / ".codex/AGENTS.md"),
+            ),
+            "claude": (
+                "claude",
+                LOCATION_SHORT["claude"],
+                AGENTS["claude"],
+                claude_dest,
+            ),
+            "pi": (
+                "pi",
+                LOCATION_SHORT["pi"],
+                AGENTS["pi"],
+                short_path(installation.pi_rule_path(home)),
+            ),
+            "agy": (
+                "agy",
+                LOCATION_SHORT["agy"],
+                AGENTS["agy"],
+                short_path(home / ANTIGRAVITY_RULES).rstrip("/") + "/",
+            ),
+        }
+        return [defs[agent] for agent in self.agents if agent in defs]
+
+    def _collect_warnings(self) -> list[str]:
+        if self.scope != "global":
+            return []
+        warnings: list[str] = []
+        home = self.session.home
+        checks = {
+            "codex": home / ".codex/AGENTS.md",
+            "pi": installation.pi_rule_path(home),
+        }
+        for key in self.agents:
+            target_path = checks.get(key)
+            if target_path and (target_path.parent / "AGENTS.override.md").is_file():
+                warnings.append(
+                    f"AGENTS.override.md takes precedence over {short_path(target_path)}"
                 )
-                self.screen.navigate(self.screen.key())
-                continue
+        return warnings
 
-            lines = (
-                self._render_paths(width)
-                if show_paths
-                else self._render_manifest(width)
+    def _inspect_statuses(
+        self,
+    ) -> tuple[dict[tuple[str, str], Path], dict[tuple[str, str], str]]:
+        """Return ((name, target_key) -> Path, (name, target_key) -> 'new' | 'append' | 'skip')."""
+        dest_map: dict[tuple[str, str], Path] = {}
+        status_map: dict[tuple[str, str], str] = {}
+        created_in_batch: set[Path] = set()
+        for _, name in self.selected:
+            paths = installation.destinations(
+                self.session.home,
+                self.session.project,
+                self.scope,
+                self.agents,
+                name,
             )
-            view_hint = "v Manifest" if show_paths else "v Paths"
-            base_footer = f"←→ Choose  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
-            scroll_footer = f"←→ Choose  │  ↑↓ Scroll  │  {view_hint}  │  Enter Select  │  Esc Back  │  q Exit"
-            body_h = max(
-                1,
-                self.screen.body_height(
-                    action_rows=1,
-                    footer_rows=self.screen.footer_row_count(scroll_footer),
-                ),
-            )
-            overflow = len(lines) > body_h
-            footer = scroll_footer if overflow else base_footer
-            body_h = max(
-                1,
-                self.screen.body_height(
-                    action_rows=1,
-                    footer_rows=self.screen.footer_row_count(footer),
-                ),
-            )
-            max_offset = max(0, len(lines) - body_h)
-            offset = max(0, min(offset, max_offset))
+            for key, dest in paths.items():
+                dest_map[(name, key)] = dest
+                if key in ("project", "agy"):
+                    exists = entry_stat(dest) is not None or dest in created_in_batch
+                    if exists:
+                        status_map[(name, key)] = "skip"
+                    else:
+                        status_map[(name, key)] = "new"
+                        created_in_batch.add(dest)
+                else:
+                    exists = dest.is_file() or dest in created_in_batch
+                    if exists:
+                        status_map[(name, key)] = "append"
+                    else:
+                        status_map[(name, key)] = "new"
+                        created_in_batch.add(dest)
+        return dest_map, status_map
 
-            primary = paint("1;96", "▸ 1. Install") if selected else "  1. Install"
-            secondary = "  2. Cancel" if selected else paint("1;96", "▸ 2. Cancel")
-            actions = f"{primary}    {secondary}"
-            if overflow:
-                up = "▲" if offset > 0 else " "
-                dn = "▼" if offset < max_offset else " "
-                end_row = min(len(lines), offset + body_h)
-                scroll_tag = paint("2", f"{up} {dn}  {offset + 1}-{end_row}/{len(lines)}")
-                cap_w = self._frame_width(width, show_paths=show_paths)
-                if visible_width(actions) + visible_width(scroll_tag) + 2 <= cap_w:
-                    gap = cap_w - visible_width(actions) - visible_width(scroll_tag)
-                    actions = actions + (" " * gap) + scroll_tag
+    def _counts(
+        self,
+    ) -> tuple[int, int, int, int, int, dict[str, tuple[int, int, int]]]:
+        total_rules = len(self.selected)
+        total_sources = len(self.grouped)
+        per_target: dict[str, list[int]] = {
+            key: [0, 0, 0] for key, _, _, _ in self.targets
+        }
+        all_new = all_append = all_skip = 0
+        for _, name in self.selected:
+            for key, _, _, _ in self.targets:
+                st = self.status_map.get((name, key), "new")
+                if st == "append":
+                    per_target[key][1] += 1
+                    all_append += 1
+                elif st == "skip":
+                    per_target[key][2] += 1
+                    all_skip += 1
+                else:
+                    per_target[key][0] += 1
+                    all_new += 1
+        return (
+            total_rules,
+            total_sources,
+            all_new,
+            all_append,
+            all_skip,
+            {k: (v[0], v[1], v[2]) for k, v in per_target.items()},
+        )
 
-            self.screen.display(
-                title,
-                lines,
-                footer,
-                offset=offset,
-                actions=actions,
+    @staticmethod
+    def _impact_str(
+        new_n: int, append_n: int, skip_n: int, *, compact: bool = False
+    ) -> str:
+        parts: list[str] = []
+        if new_n:
+            parts.append(paint("1;32", f"+{new_n}" if compact else f"+{new_n} new"))
+        if append_n:
+            parts.append(
+                paint("1;36", f"»{append_n}" if compact else f"»{append_n} append")
             )
+        if skip_n:
+            parts.append(
+                paint("1;33", f"⊘{skip_n}" if compact else f"⊘{skip_n} skip")
+            )
+        return "  ".join(parts)
 
-            key = self.screen.key()
-            if key in ENTER:
-                return selected
-            if key in BACK:
-                raise Back
-            if key in QUIT:
-                raise Quit
-            if key in (curses.KEY_LEFT, curses.KEY_RIGHT, 9, curses.KEY_BTAB):
-                selected = not selected
-            elif key in (ord("y"), ord("Y")):
-                return True
-            elif key in (ord("n"), ord("N")):
-                return False
-            elif key in (ord("v"), ord("V")):
-                show_paths = not show_paths
-                offset = 0
-            elif key in (curses.KEY_UP, ord("k")):
-                offset = max(0, offset - 1)
-            elif key in (curses.KEY_DOWN, ord("j")):
-                offset = min(max_offset, offset + 1)
-            elif key == curses.KEY_PPAGE:
-                offset = max(0, offset - body_h)
-            elif key == curses.KEY_NPAGE:
-                offset = min(max_offset, offset + body_h)
-            elif key == curses.KEY_HOME:
-                offset = 0
-            elif key == curses.KEY_END:
-                offset = max_offset
+    @staticmethod
+    def _status_glyph(status: str, col_w: int = 1) -> str:
+        sym, color = {
+            "new": ("+", "1;32"),
+            "append": ("»", "1;36"),
+            "skip": ("⊘", "1;33"),
+        }[status]
+        return paint(color, f"{sym:^{col_w}}")
+
+    def _source_origin(self, group: str, *, short_ref: bool = True) -> str:
+        if group == "Waza":
+            ref = self.waza_ref[:7] if (short_ref and self.waza_ref) else self.waza_ref
+            return (
+                f"{self.session.manifest.waza_repository} @ {ref}"
+                if ref
+                else self.session.manifest.waza_repository
+            )
+        if self.session.mode == "archive":
+            return f"{self.session.manifest.gwyntoria_repository} @ main"
+        return short_path(self.session.root / "rules").rstrip("/") + "/"
+
+    def _source_file_label(self, group: str, name: str) -> str:
+        if group == "Waza":
+            return f"rules/{name.removeprefix('waza-')}.md"
+        return f"{name}.md"
+
+    def _frame_width(self, width: int, *, show_paths: bool) -> int:
+        if show_paths:
+            return max(36, min(width, 88))
+        max_w = max(36, min(width, 78))
+        label_w = max(6, *(len(label) for _, _, label, _ in self.targets))
+        target_natural = max(
+            2 + 3 + 2 + label_w + 2 + len(dest) + 12
+            for _, _, label, dest in self.targets
+        )
+        longest_rule = max((len(name) for _, name in self.selected), default=16)
+        longest_group = max(
+            (
+                len(g) + len(self._source_origin(g, short_ref=True)) + 10
+                for g in self.grouped
+            ),
+            default=24,
+        )
+        cols_w = len(self.targets) * 5
+        matrix_natural = max(longest_rule + 12, longest_group, 28) + 2 + cols_w
+        natural = max(target_natural, matrix_natural, 62)
+        return max(36, min(max_w, natural))
+
+    def _render_header(
+        self, cap_w: int, *, show_paths: bool
+    ) -> tuple[
+        list[str],
+        tuple[int, int, int, int, int, dict[str, tuple[int, int, int]]],
+    ]:
+        counts = self._counts()
+        total_rules, total_sources, all_new, all_append, all_skip, _ = counts
+        count_txt = paint(
+            "1",
+            f"{total_rules} {'rule' if total_rules == 1 else 'rules'}, "
+            f"{total_sources} {'source' if total_sources == 1 else 'sources'}",
+        )
+        impact = self._impact_str(all_new, all_append, all_skip)
+        summary_left = f"{count_txt}   {impact}" if impact else count_txt
+
+        view_badge = paint("2", "View ") + paint(
+            "1;96", "Paths" if show_paths else "Manifest"
+        )
+        if visible_width(summary_left) + visible_width(view_badge) + 2 <= cap_w:
+            gap = cap_w - visible_width(summary_left) - visible_width(view_badge)
+            lines = [summary_left + (" " * gap) + view_badge]
+        elif visible_width(summary_left) <= cap_w:
+            lines = [summary_left]
+        else:
+            if visible_width(count_txt) + visible_width(view_badge) + 2 <= cap_w:
+                gap = cap_w - visible_width(count_txt) - visible_width(view_badge)
+                first = count_txt + (" " * gap) + view_badge
+            else:
+                first = count_txt
+            lines = [first]
+            if impact:
+                lines.append(impact)
+
+        if self.scope == "project":
+            proj = truncate_plain(short_path(self.session.project), max(12, cap_w - 9))
+            lines.append(f"{paint('2', 'Project')}  {proj}")
+        for warn in self.warnings:
+            lines.append(paint("33", f"! {truncate_plain(warn, max(12, cap_w - 2))}"))
+        return lines, counts
+
+    def _render_manifest(self, width: int) -> list[str]:
+        cap_w = self._frame_width(width, show_paths=False)
+        lines, counts = self._render_header(cap_w, show_paths=False)
+        _, _, all_new, all_append, all_skip, per_target = counts
+
+        # Targets destination map (factored out once)
+        lines.append("")
+        lines.append(paint("1", "Targets"))
+        label_w = max(6, *(len(label) for _, _, label, _ in self.targets))
+        for key, code, label, dest_str in self.targets:
+            t_new, t_app, t_skp = per_target[key]
+            impact = self._impact_str(t_new, t_app, t_skp, compact=True)
+            code_pad = f"{code:<3}"
+            prefix = f"  {paint('1;36', code_pad)}  {pad_ansi(paint('1', label), label_w)}  "
+            prefix_w = 2 + 3 + 2 + label_w + 2
+            if cap_w >= 54 and impact:
+                imp_w = visible_width(impact)
+                path_w = max(12, cap_w - prefix_w - imp_w - 2)
+                path_txt = truncate_plain(dest_str, path_w)
+                row_left = prefix + path_txt
+                gap = max(2, cap_w - visible_width(row_left) - imp_w)
+                lines.append(row_left + (" " * gap) + impact)
+            else:
+                path_w = max(12, cap_w - prefix_w)
+                lines.append(prefix + truncate_plain(dest_str, path_w))
+
+        # Grouped rule × target diff matrix
+        lines.append("")
+        col_w = 5
+        cols_w = len(self.targets) * col_w
+        name_col_w = max(14, cap_w - cols_w - 2)
+        col_hdr = "".join(f"{code:^{col_w}}" for _, code, _, _ in self.targets)
+        rule = paint("2", "─" * cap_w)
+        lines.append(
+            f"{pad_ansi(paint('1', 'Rules'), name_col_w)}  {paint('1;36', col_hdr)}"
+        )
+        lines.append(rule)
+
+        has_claude_mixed = (
+            self.scope == "global"
+            and "claude" in self.agents
+            and any(name == "agent-behavior" for _, name in self.selected)
+            and any(name != "agent-behavior" for _, name in self.selected)
+        )
+
+        for group_idx, (group, names) in enumerate(self.grouped.items()):
+            if group_idx:
+                lines.append("")
+            origin = self._source_origin(group, short_ref=True)
+            prefix_g = f"{paint('1;36', '▸')} {paint('1', group)}  {paint('2', str(len(names)))}"
+            rem = cap_w - visible_width(prefix_g) - 2
+            if rem >= 10:
+                lines.append(f"{prefix_g}  {paint('2', truncate_plain(origin, rem))}")
+            else:
+                lines.append(prefix_g)
+
+            for name in names:
+                note = "CLAUDE.md" if (has_claude_mixed and name == "agent-behavior") else ""
+                if note and name_col_w >= len(name) + len(note) + 6:
+                    left_raw = f"  {name}"
+                    gap = max(2, name_col_w - visible_width(left_raw) - len(note))
+                    left_cell = left_raw + (" " * gap) + paint("2", note)
+                else:
+                    name_max = max(8, name_col_w - 2)
+                    left_cell = pad_ansi(
+                        f"  {truncate_plain(name, name_max)}", name_col_w
+                    )
+                cells = "".join(
+                    self._status_glyph(
+                        self.status_map.get((name, key), "new"), col_w
+                    )
+                    for key, _, _, _ in self.targets
+                )
+                lines.append(f"{left_cell}  {cells}")
+
+        lines.append(rule)
+        legend_parts: list[str] = []
+        if all_new:
+            legend_parts.append(f"{paint('1;32', '+')} new")
+        if all_append:
+            legend_parts.append(f"{paint('1;36', '»')} append")
+        if all_skip:
+            legend_parts.append(f"{paint('1;33', '⊘')} skip existing")
+        if legend_parts:
+            legend = "   ".join(legend_parts)
+            lines.append(
+                legend
+                if visible_width(legend) <= cap_w
+                else "  ".join(legend_parts)
+            )
+        lines.append("")
+        return lines
+
+    def _render_paths(self, width: int) -> list[str]:
+        cap_w = self._frame_width(width, show_paths=True)
+        lines, _ = self._render_header(cap_w, show_paths=True)
+        rule = paint("2", "─" * cap_w)
+        lines.append(rule)
+        for group_idx, (group, names) in enumerate(self.grouped.items()):
+            if group_idx:
+                lines.append("")
+            origin = self._source_origin(group, short_ref=False)
+            prefix_g = f"{paint('1;36', '▸')} {paint('1', group)}  {paint('2', str(len(names)))}"
+            rem = cap_w - visible_width(prefix_g) - 2
+            if rem >= 12:
+                lines.append(f"{prefix_g}  {paint('2', truncate_plain(origin, rem))}")
+            else:
+                lines.append(prefix_g)
+                lines.append(f"  {paint('2', truncate_plain(origin, max(10, cap_w - 2)))}")
+
+            for name in names:
+                src_file = self._source_file_label(group, name)
+                name_part = f"  {paint('1', truncate_plain(name, max(10, cap_w - 4)))}"
+                src_note = paint("2", f"({src_file})")
+                if visible_width(name_part) + visible_width(src_note) + 2 <= cap_w:
+                    lines.append(f"{name_part}  {src_note}")
+                else:
+                    lines.append(name_part)
+                for key, code, _, _ in self.targets:
+                    dest = self.dest_map.get((name, key))
+                    if dest is None:
+                        continue
+                    st = self.status_map.get((name, key), "new")
+                    glyph = self._status_glyph(st, 1)
+                    code_pad = f"{code:<3}"
+                    full = truncate_plain(short_path(dest), max(10, cap_w - 11))
+                    lines.append(f"    {glyph} {paint('36', code_pad)}  {full}")
+        lines.append(rule)
+        lines.append("")
+        return lines
 
 
 # ──────────────────────────────────────────────────────────────────────────────
