@@ -1,2 +1,6 @@
+interface:
+  display_name: "How"
+  short_description: "Explain code architecture, runtime flow, and ownership"
+  default_prompt: "Use $how to explain how this subsystem works, tracing the runtime flow and showing which components own each step."
 policy:
   allow_implicit_invocation: false
