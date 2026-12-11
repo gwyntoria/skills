@@ -20,6 +20,7 @@ from .paths import (
     target_stat,
     metadata_origin,
 )
+from .manifest import load_catalog_manifest
 from .bundled_skills import claude_skills, antigravity_skills
 
 
@@ -150,7 +151,7 @@ def skill_entries(path):
             yield entry
 
 
-def skill_files(path, entries, shared, records, *, codex_location=False):
+def skill_files(path, entries, shared, origins, *, codex_location=False):
     for child in entries:
         relative = child.relative_to(path)
         name = str(relative) if relative.parts else child.name
@@ -163,11 +164,11 @@ def skill_files(path, entries, shared, records, *, codex_location=False):
         )
         origin = UNKNOWN
         if canonical or not codex_location:
-            origin = metadata_origin(records.get(canonical or name))
+            origin = origins.get(canonical or name, UNKNOWN)
         yield label, "" if origin == UNKNOWN else origin, child
 
 
-def skill_records(root, scope):
+def skill_origins(root, scope):
     records = {}
     lock = root / lock_path(scope)
     try:
@@ -181,7 +182,16 @@ def skill_records(root, scope):
             f"Warning: unreadable skill lock: {display(lock)}",
             file=sys.stderr,
         )
-    return records
+    repositories = {
+        source.install_source: source.repository
+        for source in load_catalog_manifest().skill_sources
+        if source.install_source
+    }
+    origins = {}
+    for name, record in records.items():
+        origin = metadata_origin(record)
+        origins[name] = repositories.get(origin, origin)
+    return origins
 
 
 def print_skills(print_group, root, scope, selected, agy):
@@ -207,7 +217,7 @@ def print_skills(print_group, root, scope, selected, agy):
             "Claude": claude_skills,
             "Antigravity": antigravity_skills,
         }
-    records = skill_records(root, scope)
+    origins = skill_origins(root, scope)
     shared_target = Path(os.path.realpath(shared))
     for (title, path), enabled in zip(locations, selected, strict=True):
         if enabled == "1":
@@ -237,7 +247,7 @@ def print_skills(print_group, root, scope, selected, agy):
                         path,
                         entries,
                         shared_target,
-                        records,
+                        origins,
                         codex_location=title == "Codex",
                     ),
                 ],
