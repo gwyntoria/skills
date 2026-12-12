@@ -678,7 +678,29 @@ def spread_two(
     return f"{left}{' ' * tight_gap}{right}"
 
 
-def build_combined_budget_line(budget: BudgetData, target_width: int) -> str:
+def align_two(
+    left: str,
+    right: str,
+    target_width: int,
+    align_col: int | None,
+    min_gap: int = 3,
+) -> str:
+    if not right:
+        return left
+    if not left:
+        return right
+    if align_col is None:
+        return spread_two(left, right, target_width, min_gap=min_gap)
+    lw = display_width(left)
+    rw = display_width(right)
+    tight_gap = min(min_gap, 2)
+    start = max(lw + tight_gap, min(align_col, target_width - rw))
+    return f"{left}{' ' * (start - lw)}{right}"
+
+
+def _build_combined_budget_line(
+    budget: BudgetData, target_width: int
+) -> tuple[str, int | None]:
     variants = (
         (8, False, True, "   ", "  "),
         (8, True, True, "  ", "  "),
@@ -686,6 +708,7 @@ def build_combined_budget_line(budget: BudgetData, target_width: int) -> str:
         (6, True, False, "  ", "  "),
     )
     candidate = ""
+    candidate_quota_col: int | None = None
     for blocks, compact_tok, show_cd, sep, q_sep in variants:
         parts = [
             format_context_meter(budget.pct, blocks=blocks),
@@ -700,18 +723,41 @@ def build_combined_budget_line(budget: BudgetData, target_width: int) -> str:
             )
             parts.append(q_text)
         candidate = sep.join(parts)
+        if len(parts) == 3:
+            sep_w = display_width(sep)
+            candidate_quota_col = (
+                display_width(parts[0])
+                + sep_w
+                + display_width(parts[1])
+                + sep_w
+            )
+        else:
+            candidate_quota_col = None
         if display_width(candidate) <= target_width:
             if len(parts) == 3:
-                total_w = sum(display_width(p) for p in parts)
+                w0 = display_width(parts[0])
+                w1 = display_width(parts[1])
+                total_w = w0 + w1 + display_width(parts[2])
                 spare = target_width - total_w
                 if spare >= 6:
                     g1 = min(6, spare // 2)
                     g2 = min(6, spare - g1)
-                    return f"{parts[0]}{' ' * g1}{parts[1]}{' ' * g2}{parts[2]}"
-            elif len(parts) == 2:
-                return spread_two(parts[0], parts[1], target_width, min_gap=3)
-            return candidate
-    return candidate
+                    return (
+                        f"{parts[0]}{' ' * g1}{parts[1]}{' ' * g2}{parts[2]}",
+                        w0 + g1 + w1 + g2,
+                    )
+                return candidate, candidate_quota_col
+            if len(parts) == 2:
+                return (
+                    spread_two(parts[0], parts[1], target_width, min_gap=3),
+                    None,
+                )
+            return candidate, candidate_quota_col
+    return candidate, candidate_quota_col
+
+
+def build_combined_budget_line(budget: BudgetData, target_width: int) -> str:
+    return _build_combined_budget_line(budget, target_width)[0]
 
 
 def build_footer_label(payload: dict) -> str:
@@ -873,8 +919,8 @@ def build_statusline(payload: dict) -> str:
         left_w, right_w = _allocate_two_columns(
             inner_total, need_agent, need_right, foot_min
         )
-        r1 = spread_two(w1, w2, right_w - 2, min_gap=3)
-        r2 = build_combined_budget_line(budget, right_w - 2)
+        r2, quota_col = _build_combined_budget_line(budget, right_w - 2)
+        r1 = align_two(w1, w2, right_w - 2, quota_col, min_gap=3)
         top = _border_title("Agent", left_w, "╭", "") + _border_title(
             "Workspace & Budget", right_w, "┬", "╮"
         )
@@ -894,8 +940,8 @@ def build_statusline(payload: dict) -> str:
         return "\n".join((top, row_a, row_b, bot))
 
     inner = max(20, (max_width or 76) - 2)
-    r1 = spread_two(w1, w2, inner - 2, min_gap=2)
-    r2 = build_combined_budget_line(budget, inner - 2)
+    r2, quota_col = _build_combined_budget_line(budget, inner - 2)
+    r1 = align_two(w1, w2, inner - 2, quota_col, min_gap=2)
     top = _border_title("Agent", inner, "╭", "╮")
     mid = _border_title("Workspace & Budget", inner, "├", "┤")
     bot = f"{fg(C_BORDER)}╰{RESET}" + _bottom_segment(inner, foot_label, "╯")
