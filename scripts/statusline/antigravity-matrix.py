@@ -28,6 +28,7 @@ C_HEADER: RGB = (138, 156, 196)
 C_TEXT: RGB = (218, 224, 240)
 C_BRIGHT: RGB = (245, 248, 255)
 C_MUTED: RGB = (130, 140, 165)
+C_SUBTLE: RGB = (104, 114, 138)
 C_TRACK: RGB = (66, 74, 92)
 
 C_OK: RGB = (126, 214, 152)
@@ -41,7 +42,10 @@ C_PURPLE: RGB = (188, 154, 252)
 QUOTA_WARN_PCT = 30
 QUOTA_ALERT_PCT = 10
 WIDTH_MARGIN = 2
-TWO_COLUMN_MIN_WIDTH = 88
+TWO_COLUMN_MIN_WIDTH = 80
+THREE_COLUMN_MIN_WIDTH = 104
+AGENT_MIN_WIDTH = 24
+WORKSPACE_MIN_WIDTH = 30
 
 ANSI_RE = re.compile(r"\033\[[0-9;:]*m")
 EFFORT_SUFFIX_RE = re.compile(
@@ -64,13 +68,13 @@ EFFORT_ALIASES: dict[str, str] = {
 }
 
 EFFORT_META: dict[str, tuple[str, int, RGB]] = {
-    "off": ("OFF", 0, C_MUTED),
-    "minimal": ("MIN", 1, (150, 162, 188)),
-    "low": ("LOW", 2, C_CYAN),
-    "medium": ("MED", 3, C_WARN),
-    "high": ("HIGH", 4, (250, 148, 84)),
-    "xhigh": ("XHIGH", 5, C_ERR),
-    "max": ("MAX", 5, (255, 96, 128)),
+    "off": ("Off", 0, C_MUTED),
+    "minimal": ("Min", 1, (150, 162, 188)),
+    "low": ("Low", 2, C_CYAN),
+    "medium": ("Med", 3, C_WARN),
+    "high": ("High", 4, (250, 148, 84)),
+    "xhigh": ("XHigh", 5, C_ERR),
+    "max": ("Max", 5, (255, 96, 128)),
 }
 
 STATE_MAP: dict[str, tuple[RGB, str, str]] = {
@@ -465,12 +469,12 @@ def build_agent_lines(payload: dict, model: dict) -> tuple[str, str]:
     line1 = f"{fg(C_BRIGHT)}{BOLD}{clean_name}{RESET}"
     if effort is not None:
         label, level, color = EFFORT_META.get(
-            effort, (effort.upper(), 3, C_PURPLE)
+            effort, (effort.capitalize(), 3, C_PURPLE)
         )
         pips = (
             f"{fg(color)}{'▰' * level}{fg(C_TRACK)}{'▱' * (5 - level)}{RESET}"
         )
-        line1 += f"  {fg(color)}{BOLD}{label}{RESET} {pips}"
+        line1 += f"  {fg(color)}{label}{RESET} {pips}"
 
     if payload.get("tool_confirmation_pending") is True:
         state_rgb, dot, state_label = C_ERR, "▲", "confirm"
@@ -506,71 +510,69 @@ def build_agent_lines(payload: dict, model: dict) -> tuple[str, str]:
         )
         if running > 0:
             state_part += (
-                f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{running} sub{RESET}"
+                f"  {fg(C_TEXT)}{running}{RESET} {fg(C_SUBTLE)}sub{RESET}"
             )
 
     task_count = to_non_negative_int(payload.get("task_count"))
     if task_count > 0:
         state_part += (
-            f" {fg(C_MUTED)}·{RESET} {fg(C_TEXT)}{task_count} bg{RESET}"
+            f"  {fg(C_TEXT)}{task_count}{RESET} {fg(C_SUBTLE)}bg{RESET}"
         )
 
     line2 = f"{mode_part}  {state_part}"
     return line1, line2
 
 
-def build_workspace_lines(payload: dict, model: dict) -> tuple[str, str]:
-    env_parts: list[str] = []
+def build_workspace_parts(payload: dict) -> tuple[str, str]:
+    loc_parts: list[str] = []
     if os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY"):
         host = socket.gethostname().split(".")[0]
-        env_parts.append(f"{fg(C_BLUE)}{BOLD}@{host}{RESET}")
+        loc_parts.append(f"{fg(C_BLUE)}{BOLD}@{host}{RESET}")
 
     workspace = payload.get("workspace")
     workspace = workspace if isinstance(workspace, dict) else {}
     cwd = workspace.get("current_dir") or payload.get("cwd") or ""
     cwd_str = str(cwd) if isinstance(cwd, str) else ""
-    env_parts.append(f"{fg(C_TEXT)}{format_dir(cwd_str)}{RESET}")
+    loc_parts.append(f"{fg(C_TEXT)}{format_dir(cwd_str)}{RESET}")
+    location_line = "  ".join(loc_parts)
 
     git = get_git_status(cwd_str)
-    if git:
-        git_text = f"{fg(C_OK)}⎇ {git.branch}{RESET}"
-        counts: list[str] = []
-        if git.staged:
-            counts.append(f"{fg(C_OK)}+{git.staged}{RESET}")
-        if git.modified:
-            counts.append(f"{fg(C_WARN)}~{git.modified}{RESET}")
-        if git.untracked:
-            counts.append(f"{fg(C_ERR)}?{git.untracked}{RESET}")
-        if git.ahead:
-            counts.append(f"{fg(C_CYAN)}↑{git.ahead}{RESET}")
-        if git.behind:
-            counts.append(f"{fg(C_ORANGE)}↓{git.behind}{RESET}")
-        if counts:
-            git_text += " " + " ".join(counts)
-        env_parts.append(git_text)
-    line1 = "  ".join(env_parts)
+    if not git:
+        return location_line, ""
 
+    git_text = f"{fg(C_OK)}⎇ {git.branch}{RESET}"
+    counts: list[str] = []
+    if git.staged:
+        counts.append(f"{fg(C_OK)}+{git.staged}{RESET}")
+    if git.modified:
+        counts.append(f"{fg(C_WARN)}~{git.modified}{RESET}")
+    if git.untracked:
+        counts.append(f"{fg(C_ERR)}?{git.untracked}{RESET}")
+    if git.ahead:
+        counts.append(f"{fg(C_CYAN)}↑{git.ahead}{RESET}")
+    if git.behind:
+        counts.append(f"{fg(C_ORANGE)}↓{git.behind}{RESET}")
+    if counts:
+        git_text += "  " + " ".join(counts)
+    return location_line, git_text
+
+
+@dataclass(frozen=True)
+class BudgetData:
+    pct: float
+    in_tokens: int
+    out_tokens: int
+    quotas: tuple[tuple[str, QuotaWindow], ...]
+
+
+def collect_budget_data(payload: dict, model: dict) -> BudgetData:
     ctx = payload.get("context_window")
     ctx = ctx if isinstance(ctx, dict) else {}
     pct = to_clamped_pct(ctx.get("used_percentage"))
-    ctx_rgb = C_OK if pct < 60.0 else (C_WARN if pct <= 85.0 else C_ERR)
-    filled = int(round((pct / 100.0) * 8))
-    bar = f"{fg(ctx_rgb)}{'▓' * filled}{fg(C_TRACK)}{'░' * (8 - filled)}{RESET}"
-
-    budget_parts = [f"{bar} {fg(ctx_rgb)}{BOLD}{pct:.0f}%{RESET}"]
-
     in_tokens = to_non_negative_int(ctx.get("total_input_tokens"))
     out_tokens = to_non_negative_int(ctx.get("total_output_tokens"))
-    tok_text = (
-        f"{fg(C_CYAN)}{scale_tokens(in_tokens)}{RESET}{fg(C_MUTED)}in{RESET}"
-    )
-    if out_tokens > 0:
-        tok_text += (
-            f"{fg(C_MUTED)}/{RESET}"
-            f"{fg(C_CYAN)}{scale_tokens(out_tokens)}{RESET}{fg(C_MUTED)}out{RESET}"
-        )
-    budget_parts.append(tok_text)
 
+    quotas: list[tuple[str, QuotaWindow]] = []
     quota = payload.get("quota")
     if isinstance(quota, dict) and quota:
         hint = (
@@ -583,23 +585,133 @@ def build_workspace_lines(payload: dict, model: dict) -> tuple[str, str]:
         else:
             prefixes = ()
         now_utc = datetime.now(timezone.utc)
-        q_parts: list[str] = []
         for label, window in (("5h", "5h"), ("7d", "weekly")):
             q_win = select_quota_window(quota, window, prefixes, now_utc)
             if q_win is not None:
-                entry = (
-                    f"{fg(C_MUTED)}{label}:{RESET}"
-                    f"{fg(quota_color(q_win.remaining_pct))}{q_win.remaining_pct}%{RESET}"
-                )
-                countdown = format_reset_countdown(q_win.reset_seconds)
-                if countdown is not None:
-                    entry += f"{fg(C_MUTED)}({countdown}){RESET}"
-                q_parts.append(entry)
-        if q_parts:
-            budget_parts.append(" ".join(q_parts))
+                quotas.append((label, q_win))
 
-    line2 = f" {fg(C_BORDER)}│{RESET} ".join(budget_parts)
+    return BudgetData(pct, in_tokens, out_tokens, tuple(quotas))
+
+
+def format_context_meter(pct: float, blocks: int = 8) -> str:
+    ctx_rgb = C_OK if pct < 60.0 else (C_WARN if pct <= 85.0 else C_ERR)
+    filled = int(round((pct / 100.0) * blocks))
+    bar = (
+        f"{fg(ctx_rgb)}{'▓' * filled}"
+        f"{fg(C_TRACK)}{'░' * (blocks - filled)}{RESET}"
+    )
+    return f"{bar} {fg(ctx_rgb)}{BOLD}{pct:.0f}%{RESET}"
+
+
+def format_tokens(in_tokens: int, out_tokens: int, compact: bool = False) -> str:
+    in_s = scale_tokens(in_tokens)
+    if out_tokens <= 0:
+        return (
+            f"{fg(C_CYAN)}{in_s}{RESET}"
+            if compact
+            else f"{fg(C_CYAN)}{in_s}{RESET} {fg(C_SUBTLE)}in{RESET}"
+        )
+    out_s = scale_tokens(out_tokens)
+    if compact:
+        return (
+            f"{fg(C_CYAN)}{in_s}{RESET}"
+            f"{fg(C_SUBTLE)}/{RESET}"
+            f"{fg(C_CYAN)}{out_s}{RESET}"
+        )
+    return (
+        f"{fg(C_CYAN)}{in_s}{RESET} {fg(C_SUBTLE)}in{RESET}"
+        f"  {fg(C_CYAN)}{out_s}{RESET} {fg(C_SUBTLE)}out{RESET}"
+    )
+
+
+def format_quota_entry(
+    label: str, q_win: QuotaWindow, include_countdown: bool = True
+) -> str:
+    entry = (
+        f"{fg(C_MUTED)}{label}{RESET} "
+        f"{fg(quota_color(q_win.remaining_pct))}{BOLD}{q_win.remaining_pct}%{RESET}"
+    )
+    if include_countdown:
+        countdown = format_reset_countdown(q_win.reset_seconds)
+        if countdown is not None:
+            entry += f" {fg(C_SUBTLE)}{countdown}{RESET}"
+    return entry
+
+
+def build_budget_lines(budget: BudgetData) -> tuple[str, str]:
+    meter = format_context_meter(budget.pct, blocks=8)
+    tokens = format_tokens(budget.in_tokens, budget.out_tokens, compact=False)
+
+    if not budget.quotas:
+        return meter, tokens
+
+    q_entries = [
+        format_quota_entry(label, q_win, include_countdown=True)
+        for label, q_win in budget.quotas
+    ]
+    q_left = q_entries[0]
+    q_right = q_entries[1] if len(q_entries) > 1 else ""
+
+    col_a_w = max(display_width(meter), display_width(q_left))
+    gutter = "   "
+    line1 = f"{pad_cell(meter, col_a_w)}{gutter}{tokens}"
+    line2 = (
+        f"{pad_cell(q_left, col_a_w)}{gutter}{q_right}"
+        if q_right
+        else q_left
+    )
     return line1, line2
+
+
+def spread_two(
+    left: str, right: str, target_width: int, min_gap: int = 3
+) -> str:
+    if not right:
+        return left
+    if not left:
+        return right
+    lw = display_width(left)
+    rw = display_width(right)
+    if lw + rw + min_gap <= target_width:
+        return f"{left}{' ' * (target_width - lw - rw)}{right}"
+    tight_gap = min(min_gap, 2)
+    return f"{left}{' ' * tight_gap}{right}"
+
+
+def build_combined_budget_line(budget: BudgetData, target_width: int) -> str:
+    variants = (
+        (8, False, True, "   ", "  "),
+        (8, True, True, "  ", "  "),
+        (6, True, True, "  ", "  "),
+        (6, True, False, "  ", "  "),
+    )
+    candidate = ""
+    for blocks, compact_tok, show_cd, sep, q_sep in variants:
+        parts = [
+            format_context_meter(budget.pct, blocks=blocks),
+            format_tokens(
+                budget.in_tokens, budget.out_tokens, compact=compact_tok
+            ),
+        ]
+        if budget.quotas:
+            q_text = q_sep.join(
+                format_quota_entry(label, q_win, include_countdown=show_cd)
+                for label, q_win in budget.quotas
+            )
+            parts.append(q_text)
+        candidate = sep.join(parts)
+        if display_width(candidate) <= target_width:
+            if len(parts) == 3:
+                total_w = sum(display_width(p) for p in parts)
+                spare = target_width - total_w
+                if spare >= 6:
+                    g1 = min(6, spare // 2)
+                    g2 = min(6, spare - g1)
+                    return f"{parts[0]}{' ' * g1}{parts[1]}{' ' * g2}{parts[2]}"
+            elif len(parts) == 2:
+                return spread_two(parts[0], parts[1], target_width, min_gap=3)
+            return candidate
+    return candidate
 
 
 def build_footer_label(payload: dict) -> str:
@@ -609,7 +721,7 @@ def build_footer_label(payload: dict) -> str:
         ver = raw_version.strip()
         bits.append(ver if ver.startswith(("v", "V")) else f"v{ver}")
     bits.append(datetime.now().strftime("%H:%M"))
-    return f" {' · '.join(bits)} "
+    return f" {'  '.join(bits)} "
 
 
 def _border_title(title: str, span: int, left_ch: str, right_ch: str) -> str:
@@ -620,7 +732,7 @@ def _border_title(title: str, span: int, left_ch: str, right_ch: str) -> str:
     rem = span - label_w - 1
     return (
         f"{fg(C_BORDER)}{left_ch}─{RESET}"
-        f"{fg(C_HEADER)}{BOLD}{label}{RESET}"
+        f"{fg(C_HEADER)}{label}{RESET}"
         f"{fg(C_BORDER)}{'─' * rem}{right_ch}{RESET}"
     )
 
@@ -630,59 +742,149 @@ def _bottom_segment(span: int, foot_label: str, right_corner: str) -> str:
     if span > foot_w + 2:
         return (
             f"{fg(C_BORDER)}{'─' * (span - foot_w - 1)}{RESET}"
-            f"{fg(C_MUTED)}{foot_label}{RESET}"
+            f"{fg(C_SUBTLE)}{foot_label}{RESET}"
             f"{fg(C_BORDER)}─{right_corner}{RESET}"
         )
     return f"{fg(C_BORDER)}{'─' * max(0, span)}{right_corner}{RESET}"
+
+
+def _allocate_three_columns(
+    inner_total: int,
+    need_agent: int,
+    need_workspace: int,
+    need_budget: int,
+    foot_min: int,
+) -> tuple[int, int, int] | None:
+    agent_floor = max(AGENT_MIN_WIDTH, need_agent)
+    budget_floor = max(need_budget, foot_min)
+    if inner_total < agent_floor + budget_floor + WORKSPACE_MIN_WIDTH:
+        return None
+
+    agent_cap = max(agent_floor, min(36, int(inner_total * 0.28)))
+    budget_cap = max(budget_floor, min(44, int(inner_total * 0.36)))
+
+    agent_w = min(agent_cap, agent_floor + 2)
+    budget_w = min(budget_cap, budget_floor + 2)
+    workspace_w = inner_total - agent_w - budget_w
+
+    if workspace_w < need_workspace:
+        deficit = need_workspace - workspace_w
+        spare_budget = max(0, budget_w - budget_floor)
+        take_budget = min(deficit, spare_budget)
+        budget_w -= take_budget
+        workspace_w += take_budget
+        deficit -= take_budget
+
+        if deficit > 0:
+            spare_agent = max(0, agent_w - agent_floor)
+            take_agent = min(deficit, spare_agent)
+            agent_w -= take_agent
+            workspace_w += take_agent
+
+    if workspace_w < WORKSPACE_MIN_WIDTH:
+        return None
+    return agent_w, workspace_w, budget_w
+
+
+def _allocate_two_columns(
+    inner_total: int, need_agent: int, need_right: int, foot_min: int
+) -> tuple[int, int]:
+    agent_floor = max(AGENT_MIN_WIDTH, need_agent)
+    max_agent_share = max(AGENT_MIN_WIDTH, int(inner_total * 0.33))
+    target_agent = min(agent_floor + 2, max(agent_floor, max_agent_share))
+    min_right = max(42, foot_min)
+    agent_w = max(AGENT_MIN_WIDTH, min(target_agent, inner_total - min_right))
+    right_w = inner_total - agent_w
+
+    if need_right > right_w and agent_w > agent_floor:
+        borrow = min(need_right - right_w, agent_w - agent_floor)
+        agent_w -= borrow
+        right_w += borrow
+
+    return agent_w, right_w
 
 
 def build_statusline(payload: dict) -> str:
     model = payload.get("model")
     model = model if isinstance(model, dict) else {}
 
-    l1, l2 = build_agent_lines(payload, model)
-    r1, r2 = build_workspace_lines(payload, model)
+    a1, a2 = build_agent_lines(payload, model)
+    w1, w2 = build_workspace_parts(payload)
+    budget = collect_budget_data(payload, model)
+    b1, b2 = build_budget_lines(budget)
     foot_label = build_footer_label(payload)
 
     max_width = get_terminal_width(payload)
-    need_left = max(display_width(l1), display_width(l2)) + 2
-    need_right = max(display_width(r1), display_width(r2)) + 2
+    need_agent = max(display_width(a1), display_width(a2)) + 2
+    need_workspace = max(display_width(w1), display_width(w2)) + 2
+    need_budget = max(display_width(b1), display_width(b2)) + 2
+    foot_min = display_width(foot_label) + 4
 
+    three_cols: tuple[int, int, int] | None = None
     if max_width is None:
-        left_w = max(32, need_left)
-        right_w = max(44, need_right, display_width(foot_label) + 4)
-        use_two_col = True
-    elif max_width >= TWO_COLUMN_MIN_WIDTH:
-        inner_total = max_width - 3
-        min_right = min(need_right, max(44, int(inner_total * 0.48)))
-        left_w = max(
-            32,
-            min(
-                max(need_left, int(inner_total * 0.40)), inner_total - min_right
-            ),
+        three_cols = (
+            max(AGENT_MIN_WIDTH, need_agent + 2),
+            max(36, need_workspace + 4),
+            max(need_budget + 2, foot_min),
         )
-        right_w = inner_total - left_w
-        if need_right > right_w:
-            min_left = max(32, need_left)
-            if left_w > min_left:
-                borrow = min(need_right - right_w, left_w - min_left)
-                left_w -= borrow
-                right_w += borrow
-        use_two_col = True
-    else:
-        use_two_col = False
+    elif max_width >= THREE_COLUMN_MIN_WIDTH:
+        three_cols = _allocate_three_columns(
+            max_width - 4,
+            need_agent,
+            need_workspace,
+            need_budget,
+            foot_min,
+        )
 
-    if use_two_col:
-        top = _border_title("AGENT", left_w, "╭", "") + _border_title(
-            "WORKSPACE & BUDGET", right_w, "┬", "╮"
+    if three_cols is not None:
+        agent_w, workspace_w, budget_w = three_cols
+        top = (
+            _border_title("Agent", agent_w, "╭", "")
+            + _border_title("Workspace", workspace_w, "┬", "")
+            + _border_title("Budget", budget_w, "┬", "╮")
         )
         row_a = (
-            f"{fg(C_BORDER)}│{RESET} {pad_cell(l1, left_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a1, agent_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(w1, workspace_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(b1, budget_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET}"
+        )
+        row_b = (
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a2, agent_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(w2, workspace_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(b2, budget_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET}"
+        )
+        bot = (
+            f"{fg(C_BORDER)}╰{'─' * agent_w}┴{'─' * workspace_w}┴{RESET}"
+            + _bottom_segment(budget_w, foot_label, "╯")
+        )
+        return "\n".join((top, row_a, row_b, bot))
+
+    if max_width is not None and max_width >= TWO_COLUMN_MIN_WIDTH:
+        inner_total = max_width - 3
+        combined_r1_min = (
+            display_width(w1) + (display_width(w2) + 3 if w2 else 0) + 2
+        )
+        combined_r2_min = display_width(
+            build_combined_budget_line(budget, inner_total)
+        ) + 2
+        need_right = max(combined_r1_min, combined_r2_min)
+        left_w, right_w = _allocate_two_columns(
+            inner_total, need_agent, need_right, foot_min
+        )
+        r1 = spread_two(w1, w2, right_w - 2, min_gap=3)
+        r2 = build_combined_budget_line(budget, right_w - 2)
+        top = _border_title("Agent", left_w, "╭", "") + _border_title(
+            "Workspace & Budget", right_w, "┬", "╮"
+        )
+        row_a = (
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a1, left_w - 2)} "
             f"{fg(C_BORDER)}│{RESET} {pad_cell(r1, right_w - 2)} "
             f"{fg(C_BORDER)}│{RESET}"
         )
         row_b = (
-            f"{fg(C_BORDER)}│{RESET} {pad_cell(l2, left_w - 2)} "
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a2, left_w - 2)} "
             f"{fg(C_BORDER)}│{RESET} {pad_cell(r2, right_w - 2)} "
             f"{fg(C_BORDER)}│{RESET}"
         )
@@ -692,14 +894,16 @@ def build_statusline(payload: dict) -> str:
         return "\n".join((top, row_a, row_b, bot))
 
     inner = max(20, (max_width or 76) - 2)
-    top = _border_title("AGENT", inner, "╭", "╮")
-    mid = _border_title("WORKSPACE & BUDGET", inner, "├", "┤")
+    r1 = spread_two(w1, w2, inner - 2, min_gap=2)
+    r2 = build_combined_budget_line(budget, inner - 2)
+    top = _border_title("Agent", inner, "╭", "╮")
+    mid = _border_title("Workspace & Budget", inner, "├", "┤")
     bot = f"{fg(C_BORDER)}╰{RESET}" + _bottom_segment(inner, foot_label, "╯")
     return "\n".join(
         (
             top,
-            f"{fg(C_BORDER)}│{RESET} {pad_cell(l1, inner - 2)} {fg(C_BORDER)}│{RESET}",
-            f"{fg(C_BORDER)}│{RESET} {pad_cell(l2, inner - 2)} {fg(C_BORDER)}│{RESET}",
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a1, inner - 2)} {fg(C_BORDER)}│{RESET}",
+            f"{fg(C_BORDER)}│{RESET} {pad_cell(a2, inner - 2)} {fg(C_BORDER)}│{RESET}",
             mid,
             f"{fg(C_BORDER)}│{RESET} {pad_cell(r1, inner - 2)} {fg(C_BORDER)}│{RESET}",
             f"{fg(C_BORDER)}│{RESET} {pad_cell(r2, inner - 2)} {fg(C_BORDER)}│{RESET}",
