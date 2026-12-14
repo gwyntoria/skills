@@ -829,6 +829,8 @@ def _allocate_three_columns(
 
     if workspace_w < WORKSPACE_MIN_WIDTH:
         return None
+    workspace_cap = max(WORKSPACE_MIN_WIDTH, need_workspace + 2)
+    workspace_w = min(workspace_w, workspace_cap)
     return agent_w, workspace_w, budget_w
 
 
