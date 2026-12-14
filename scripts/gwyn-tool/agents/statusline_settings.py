@@ -68,7 +68,7 @@ class StatuslineStatus:
 
 
 PI_POWERLINE_PACKAGE = "npm:pi-powerline-footer"
-STATUSLINE_AGENTS = ("pi", "agy", "claude")
+STATUSLINE_AGENTS = ("agy", "pi", "claude")
 
 BUNDLED_STATUSLINES = {
     "claude": StatuslineSpec(
