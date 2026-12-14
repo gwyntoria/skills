@@ -9,7 +9,7 @@ import math
 import socket
 import subprocess
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass
 
 
@@ -79,6 +79,7 @@ BG_TOKENS = (69, 71, 90)
 FG_TOKENS_NUM = (137, 220, 235)
 FG_MUTED = (166, 173, 200)
 BG_QUOTA = (49, 50, 68)
+FG_QUOTA_RESET = (147, 153, 178)  # Overlay2
 BG_MODE_DEFAULT = (88, 91, 112)  # Surface2
 FG_MODE_DEFAULT = (205, 214, 244)
 BG_MODE_ACCEPT = (148, 226, 213)  # Teal
@@ -101,6 +102,7 @@ EFFORT_SUFFIX_RE = re.compile(
     r"\s*[\(\[]\s*(off|none|minimal|min|low|medium|med|high|max|xhigh)\s*[\)\]]\s*$",
     re.IGNORECASE,
 )
+ISO_FRAC_RE = re.compile(r"\.(\d+)(?=[+-]\d{2}:?\d{2}$|$)")
 
 
 @dataclass(frozen=True)
@@ -562,10 +564,65 @@ def quota_remaining_pct(bucket: object) -> int | None:
     return round(clamped * 100.0)
 
 
-def select_quota_remaining_pct(
-    quota: dict, window: str, preferred_prefixes: tuple[str, ...]
-) -> int | None:
-    fallback: int | None = None
+@dataclass(frozen=True)
+class QuotaWindow:
+    remaining_pct: int
+    reset_seconds: float | None = None
+
+
+def quota_reset_seconds(bucket: dict, now: datetime) -> float | None:
+    raw_time = bucket.get("reset_time")
+    if isinstance(raw_time, str):
+        text = raw_time.strip()
+        if text:
+            if text.endswith(("Z", "z")):
+                text = text[:-1] + "+00:00"
+            normalized = ISO_FRAC_RE.sub(
+                lambda m: "." + m.group(1)[:6].ljust(6, "0"), text
+            )
+            try:
+                reset_dt = datetime.fromisoformat(normalized)
+            except ValueError:
+                reset_dt = None
+            if reset_dt is not None:
+                if reset_dt.tzinfo is None:
+                    reset_dt = reset_dt.replace(tzinfo=timezone.utc)
+                delta = (reset_dt - now).total_seconds()
+                return delta if delta > 0 else None
+
+    raw_seconds = bucket.get("reset_in_seconds")
+    if (
+        not isinstance(raw_seconds, bool)
+        and isinstance(raw_seconds, (int, float))
+        and math.isfinite(raw_seconds)
+    ):
+        return float(raw_seconds) if raw_seconds > 0 else None
+    return None
+
+
+def format_reset_countdown(seconds: float | None) -> str | None:
+    if seconds is None or not math.isfinite(seconds) or seconds <= 0:
+        return None
+    if seconds < 60:
+        return "<1m"
+    total_minutes = math.ceil(seconds / 60.0)
+    if total_minutes < 60:
+        return f"{total_minutes}m"
+    total_hours, mins = divmod(total_minutes, 60)
+    if total_hours < 24:
+        return f"{total_hours}h" if mins == 0 else f"{total_hours}h{mins}m"
+    days, hours = divmod(total_hours, 24)
+    return f"{days}d" if hours == 0 else f"{days}d{hours}h"
+
+
+def select_quota_window(
+    quota: dict,
+    window: str,
+    preferred_prefixes: tuple[str, ...],
+    now: datetime | None = None,
+) -> QuotaWindow | None:
+    now_utc = now or datetime.now(timezone.utc)
+    fallback: QuotaWindow | None = None
     for bucket_id, bucket in quota.items():
         if not isinstance(bucket_id, str) or not matches_quota_window(
             bucket_id, window
@@ -574,12 +631,16 @@ def select_quota_remaining_pct(
         remaining_pct = quota_remaining_pct(bucket)
         if remaining_pct is None:
             continue
+        item = QuotaWindow(
+            remaining_pct=remaining_pct,
+            reset_seconds=quota_reset_seconds(bucket, now_utc),
+        )
         if preferred_prefixes and bucket_id.lower().startswith(
             preferred_prefixes
         ):
-            return remaining_pct
+            return item
         if fallback is None:
-            fallback = remaining_pct
+            fallback = item
     return fallback
 
 
@@ -606,13 +667,19 @@ def build_quota_text(payload: dict) -> str | None:
     else:
         prefixes = ()
 
+    now_utc = datetime.now(timezone.utc)
     parts: list[str] = []
     for label, window in (("5h", "5h"), ("7d", "weekly")):
-        remaining_pct = select_quota_remaining_pct(quota, window, prefixes)
-        if remaining_pct is not None:
-            parts.append(
-                f"{fg(FG_MUTED)}{label} {fg(quota_color(remaining_pct))}{remaining_pct}%"
+        q_win = select_quota_window(quota, window, prefixes, now_utc)
+        if q_win is not None:
+            entry = (
+                f"{fg(FG_MUTED)}{label} "
+                f"{fg(quota_color(q_win.remaining_pct))}{q_win.remaining_pct}%"
             )
+            countdown = format_reset_countdown(q_win.reset_seconds)
+            if countdown is not None:
+                entry += f" {fg(FG_QUOTA_RESET)}{countdown}"
+            parts.append(entry)
     if not parts:
         return None
     return f" {fg(FG_MUTED)}· ".join(parts)
