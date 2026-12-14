@@ -111,6 +111,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 ### 已归档
 
 - 根据 Git 记录编写中文日报、周报或工作总结。[`daily-weekly-reporting`](archive/skills/daily-weekly-reporting/SKILL.archived.md)
+- 通过本地 `codex exec` 将代码审查、实现、重构、调试和技术验证交给 Codex。[`delegate-codex`](archive/skills/delegate-codex/SKILL.archived.md)
 
 ## Rules
 
