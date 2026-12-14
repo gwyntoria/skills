@@ -33,7 +33,7 @@ Keep the heredoc delimiter quoted so the shell passes the prompt literally.
 
 ```bash
 root="$(git rev-parse --show-toplevel)" || exit 1
-codex exec -c model_reasoning_effort=high -c approval_policy=never --ephemeral --cd "$root" --sandbox read-only - <<'TASK'
+codex exec --model 6.3-astra -c model_reasoning_effort=medium -c approval_policy=never --ephemeral --cd "$root" --sandbox read-only - <<'TASK'
 Perform this task directly without delegating.
 [Objective, relevant files, constraints, acceptance criteria, and deliverables]
 TASK
