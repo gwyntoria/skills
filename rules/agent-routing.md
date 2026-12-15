@@ -24,22 +24,28 @@ role using the routing table.
 
 ## CLI Execution
 
-Use the following command template:
+Before invoking the CLI, resolve the following variables:
+
+- `WORKDIR`: Absolute path to the assigned task workspace or worktree.
+- `MODEL`: Model specified by the routing table.
+- `EFFORT`: Reasoning level specified by the routing table.
+- `TASK_PROMPT`: Complete, self-contained task instructions.
+
+Set these variables explicitly in the same shell invocation.
+Never assume they exist in the environment.
+Require `DEEPSEEK_API_KEY` to be present in the environment.
 
 ```bash
 codex exec \
-  -C "$WORKDIR" \
+  -C "${WORKDIR:?}" \
   -c 'model_provider="deepseek"' \
-  -c "model_catalog_json=\"$CATALOG_PATH\"" \
-  -m "$MODEL" \
-  -c "model_reasoning_effort=\"$EFFORT\"" \
+  -c "model_catalog_json=\"$HOME/.codex/models/deepseek.json\"" \
+  -m "${MODEL:?}" \
+  -c "model_reasoning_effort=\"${EFFORT:?}\"" \
   --sandbox workspace-write \
   --json \
-  "$TASK_PROMPT"
+  "${TASK_PROMPT:?}"
 ```
-
-Resolve all variables before execution.
-Use absolute paths for the model catalog.
 
 ## Constraints
 
