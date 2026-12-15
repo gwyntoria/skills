@@ -1,6 +1,8 @@
 # 备份后完整替换所选 Shell 的配置
 
-重写版为 Bash 和 Zsh 分别提供完整模板，只替换用户选中的 Shell 配置。每次覆盖前保存一份完整备份，取代 [ADR 0001](0001-backup-shell-config-before-writing.md) 的托管块合并与双份备份策略。
+状态：已采纳，并已由 `scripts/setup-ubuntu.sh` 实现。
+
+安装器为 Bash 和 Zsh 分别提供完整模板，只替换用户选中的 Shell 配置。每次覆盖前保存一份完整备份，取代 [ADR 0001](0001-backup-shell-config-before-writing.md) 的托管块合并与双份备份策略。
 
 ## 取舍
 
