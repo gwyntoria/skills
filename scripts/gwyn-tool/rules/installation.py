@@ -165,7 +165,7 @@ def install(home, project, scope, targets, name, source, waza=False):
             level = (
                 1
                 if target in ("claude", "agy")
-                or (scope == "project" and waza and body.startswith(b"# "))
+                or (scope == "project" and body.startswith(b"# "))
                 else 2
             )
             if target in ("project", "agy"):
