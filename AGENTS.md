@@ -12,7 +12,7 @@ Run tests inline or in a temporary directory outside the repository. Keep new te
 
 ## Subagent routing
 
-Before delegating a task to a subagent, identify its role and follow [the routing policy](rules/agent-routing.md) to select the provider, model, reasoning effort, and execution method.
+Only consult and follow [the routing policy](rules/agent-routing.md) when the user explicitly requests using `pi` for subagent execution. Otherwise, delegate with the host agent's default subagent mechanism without loading that policy.
 
 ## Agent skills
 
