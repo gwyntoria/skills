@@ -1,6 +1,6 @@
 # 保留旧版 manage-tools 单文件的配置启动入口
 
-已由 [ADR 0003](0003-launch-manage-tools-config-in-python.md) 替代。
+已由 [ADR 0002](0002-launch-manage-tools-config-in-python.md) 替代。
 
 `manage-tools.sh` 可以作为单文件安装，旧副本会从 GitHub main 下载同一份配置代码和资源，并调用归档里的 `scripts/manage-tools/main.sh`。保留该路径和调用参数，让旧副本可以进入新版配置，也让用户继续通过单文件脚本运行无参数更新。
 

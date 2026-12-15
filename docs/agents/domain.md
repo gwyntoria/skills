@@ -6,36 +6,24 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY.md`** at the repo root, or
 - **`GLOSSARY-MAP.md`** at the repo root if it exists — it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`** — read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+- Read relevant system-wide decisions in `docs/adr/` and context-specific decisions in `docs/<context>/adr/`.
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
 ## File structure
 
-Single-context repo (most repos):
-
-```text
-/
-├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
+Each ADR directory has its own numbering sequence starting at `0001`. Include the context when citing an ADR outside its directory.
 
 ```text
 /
 ├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
+└── docs/
+    ├── adr/                 ← system-wide decisions, created as needed
+    ├── gwyn/
     │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
+    │   └── adr/
+    └── setup-ubuntu/
+        └── adr/
 ```
 
 ## Use the glossary's vocabulary
@@ -48,4 +36,4 @@ If the concept you need isn't in the glossary yet, that's a signal — either yo
 
 If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
 
-> *Contradicts ADR-0007 (event-sourced orders) — but worth reopening because…*
+> *Contradicts gwyn ADR-0004 (JSON catalog manifest) — but worth reopening because…*
