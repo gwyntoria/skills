@@ -82,7 +82,7 @@ BUNDLED_STATUSLINES = {
             StatuslineVariant(
                 id="default",
                 label="Default",
-                source="scripts/statusline/claude-code.sh",
+                source="scripts/statusline/claude/statusline.sh",
                 summary="Model, git branch, remaining context, tokens, rate limits",
                 nerd_font=False,
             ),
@@ -99,7 +99,7 @@ BUNDLED_STATUSLINES = {
             StatuslineVariant(
                 id="powerline",
                 label="Powerline",
-                source="scripts/statusline/pi.ts",
+                source="scripts/statusline/pi/powerline.ts",
                 summary="Powerline footer matching Antigravity palette",
                 nerd_font=True,
             ),
@@ -115,21 +115,21 @@ BUNDLED_STATUSLINES = {
             StatuslineVariant(
                 id="powerline",
                 label="Powerline",
-                source="scripts/statusline/antigravity.py",
+                source="scripts/statusline/antigravity/powerline.py",
                 summary="Catppuccin Mocha Powerline ribbon with effort capsules",
                 nerd_font=True,
             ),
             StatuslineVariant(
                 id="matrix",
                 label="Framed Matrix",
-                source="scripts/statusline/antigravity-matrix.py",
+                source="scripts/statusline/antigravity/matrix.py",
                 summary="2D rounded Bento grid with border headers & footer",
                 nerd_font=False,
             ),
             StatuslineVariant(
                 id="minimal",
                 label="Minimal Editorial",
-                source="scripts/statusline/antigravity-minimal.py",
+                source="scripts/statusline/antigravity/minimal.py",
                 summary="Zero-chrome warm typographic flow with natural connectors",
                 nerd_font=False,
             ),
