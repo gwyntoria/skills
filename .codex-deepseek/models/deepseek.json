@@ -2,6 +2,7 @@
   "models": [
     {
       "slug": "deepseek-flash",
+      "base_instructions": "You are a coding agent. Complete the assigned task independently. Do not delegate to other agents.",
       "display_name": "DeepSeek V4.1 Flash",
       "description": "DeepSeek Flash coding worker.",
       "default_reasoning_level": "max",
