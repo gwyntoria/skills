@@ -40,8 +40,8 @@ Zsh 使用 Oh My Zsh，设置空主题并禁用自动更新，按顺序加载 gi
 
 | 别名 | 行为 |
 | --- | --- |
-| ls | `eza --group-directories-first --icons=auto` |
-| la | `eza -la --git --header --time-style=long-iso --group-directories-first --icons=auto` |
+| ls | `eza -la --git --time-style=long-iso --group-directories-first --icons=auto` |
+| la | `eza -laG --git --time-style=long-iso --group-directories-first --icons=auto` |
 | lt | `eza --tree --level=2 --git-ignore --group-directories-first --icons=auto` |
 | ..、...、.... | `cd ..`、`cd ../..`、`cd ../../..` |
 | grep | `grep --color=auto` |

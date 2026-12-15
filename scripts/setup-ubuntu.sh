@@ -998,8 +998,8 @@ if command -v starship >/dev/null 2>&1; then
 fi
 
 if command -v eza >/dev/null 2>&1; then
-    alias ls='eza --group-directories-first --icons=auto'
-    alias la='eza -la --git --header --time-style=long-iso --group-directories-first --icons=auto'
+    alias ls='eza -la --git --time-style=long-iso --group-directories-first --icons=auto'
+    alias la='eza -laG --git --time-style=long-iso --group-directories-first --icons=auto'
     alias lt='eza --tree --level=2 --git-ignore --group-directories-first --icons=auto'
 fi
 alias ..='cd ..'
@@ -1088,8 +1088,8 @@ bind '"\e[A": history-search-backward'
 bind '"\e[B": history-search-forward'
 
 if command -v eza >/dev/null 2>&1; then
-    alias ls='eza --group-directories-first --icons=auto'
-    alias la='eza -la --git --header --time-style=long-iso --group-directories-first --icons=auto'
+    alias ls='eza -la --git --time-style=long-iso --group-directories-first --icons=auto'
+    alias la='eza -laG --git --time-style=long-iso --group-directories-first --icons=auto'
     alias lt='eza --tree --level=2 --git-ignore --group-directories-first --icons=auto'
 fi
 alias ..='cd ..'
