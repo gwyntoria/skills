@@ -10,9 +10,9 @@ Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes 
 
 Run tests inline or in a temporary directory outside the repository. Keep new test code, fixtures, and test output out of repository files.
 
-## Subagent routing
+## Pi delegation
 
-Only consult and follow [the routing policy](rules/agent-routing.md) when the user explicitly requests using `pi` for subagent execution. Otherwise, delegate with the host agent's default subagent mechanism without loading that policy.
+Only consult and follow [the pi delegation policy](rules/pi-delegation.md) when the user explicitly requests using `pi` for subagent execution. Otherwise, delegate with the host agent's default subagent mechanism without loading that policy.
 
 ## Agent skills
 
