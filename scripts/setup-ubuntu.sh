@@ -999,9 +999,8 @@ fi
 
 if command -v eza >/dev/null 2>&1; then
     alias ls='eza --group-directories-first --icons=auto'
-    alias ll='eza -l --git --group-directories-first --icons=auto'
-    alias la='eza -la --git --group-directories-first --icons=auto'
-    alias lt='eza --tree --level=2 --icons=auto'
+    alias la='eza -la --git --header --time-style=long-iso --group-directories-first --icons=auto'
+    alias lt='eza --tree --level=2 --git-ignore --group-directories-first --icons=auto'
 fi
 alias ..='cd ..'
 alias ...='cd ../..'
@@ -1090,9 +1089,8 @@ bind '"\e[B": history-search-forward'
 
 if command -v eza >/dev/null 2>&1; then
     alias ls='eza --group-directories-first --icons=auto'
-    alias ll='eza -l --git --group-directories-first --icons=auto'
-    alias la='eza -la --git --group-directories-first --icons=auto'
-    alias lt='eza --tree --level=2 --icons=auto'
+    alias la='eza -la --git --header --time-style=long-iso --group-directories-first --icons=auto'
+    alias lt='eza --tree --level=2 --git-ignore --group-directories-first --icons=auto'
 fi
 alias ..='cd ..'
 alias ...='cd ../..'
