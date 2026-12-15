@@ -10,6 +10,10 @@ Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes 
 
 Run tests inline or in a temporary directory outside the repository. Keep new test code, fixtures, and test output out of repository files.
 
+## Subagent routing
+
+Before delegating a task to a subagent, identify its role and follow [the routing policy](rules/agent-routing.md) to select the provider, model, reasoning effort, and execution method.
+
 ## Agent skills
 
 ### Issue tracker

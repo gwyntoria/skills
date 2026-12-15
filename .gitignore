@@ -4,6 +4,12 @@
 .agent/
 .agents/
 .codex/
+!/.codex/
+/.codex/*
+!/.codex/config.toml
+!/.codex/models/
+/.codex/models/*
+!/.codex/models/deepseek.json
 .claude/
 .qoder/
 CLAUDE.local.md
