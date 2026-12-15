@@ -1108,23 +1108,32 @@ prepare_plugin_config() (
         inside { print }
     ' "$file" >"$block"
     remove_managed_block '# >>> setup-ubuntu.sh plugins >>>' '# <<< setup-ubuntu.sh plugins <<<' "$file"
-    remove_managed_block '# >>> setup-ubuntu.sh plugin-paths >>>' '# <<< setup-ubuntu.sh plugin-paths <<<' "$block"
-    printf '# >>> setup-ubuntu.sh plugin-paths >>>\ntypeset -a plugins\nexport ZSH_CUSTOM=%q\n# <<< setup-ubuntu.sh plugin-paths <<<\n' "$OMZ_CUSTOM" >"$staging"
-    cat "$block" >>"$staging"
-    cat "$staging" >"$block"
-    # Zsh syntax highlighting must load after the other selected plugins.
+    local previous managed='' enabled=()
+    previous=$(cat "$block")
+    : >"$block"
+    if [ "$OMZ_CUSTOM" != "$OMZ_DIR/custom" ]; then
+        printf 'export ZSH_CUSTOM=%q\n' "$OMZ_CUSTOM" >>"$block"
+    fi
+    # Keep failed selections from both legacy and current managed blocks.
     for id in 0 1 2 "$PLUGIN_FZF" 4 6 "$PLUGIN_HIGHLIGHT"; do
         name=${PLUGIN_NAMES[id]} step=$((STEP_PLUGIN_BASE + id))
-        if [ "${PLUGIN_SELECTED[id]}" -eq 0 ] || [ "${STEP_STATES[step]}" = '成功' ]; then
-            begin_component_config "plugin-$name" "$block"
-            # shellcheck disable=SC2016
-            printf 'plugins=("${(@)plugins:#%s}")\n' "$name" >>"$block"
-            if [ "${PLUGIN_SELECTED[id]}" -eq 1 ]; then
-                printf 'plugins+=(%s)\n' "$name" >>"$block"
+        if [ "${PLUGIN_SELECTED[id]}" -eq 1 ]; then
+            if [ "${STEP_STATES[step]}" != '成功' ] &&
+                ! grep -Fqx -e "plugins+=($name)" -e "    $name" <<<"$previous"; then
+                continue
             fi
-            end_component_config "plugin-$name" "$block"
+            enabled+=("$name")
         fi
+        managed+="${managed:+|}$name"
     done
+    # Preserve unrelated plugins declared by the user before OMZ loads.
+    printf 'typeset -a plugins\nplugins=(\n' >>"$block"
+    if [ -n "$managed" ]; then
+        # shellcheck disable=SC2016
+        printf '    "${(@)plugins:#(%s)}"\n' "$managed" >>"$block"
+    fi
+    for name in "${enabled[@]}"; do printf '    %s\n' "$name" >>"$block"; done
+    printf ')\n' >>"$block"
     # The override must precede OMZ, including when the user already loads it.
     awk -v block="$block" '
         !inserted && $0 !~ /^[[:space:]]*#/ && /(^|[;&|[:space:]])(source|[.]|\\[.])[[:space:]]+[^#]*oh-my-zsh\.sh/ {
@@ -1150,7 +1159,7 @@ prepare_prompt_config() (
         begin_component_config starship "$file"
         if ! active_line_contains "starship init $SHELL_NAME" "$file"; then
             # shellcheck disable=SC2016
-            printf 'if [ -z "${_ENV_SETUP_WSL_STARSHIP_LOADED:-}" ]; then\n    eval "$(starship init %s)"\n    _ENV_SETUP_WSL_STARSHIP_LOADED=1\nfi\n' "$SHELL_NAME" >>"$file"
+            printf 'if command -v starship >/dev/null 2>&1 && [ -z "${_ENV_SETUP_WSL_STARSHIP_LOADED:-}" ]; then\n    eval "$(starship init %s)"\n    _ENV_SETUP_WSL_STARSHIP_LOADED=1\nfi\n' "$SHELL_NAME" >>"$file"
         fi
         end_component_config starship "$file"
     elif [ "${SELECTED[5]}" -eq 0 ]; then
@@ -1167,7 +1176,8 @@ prepare_prompt_config() (
             # shellcheck disable=SC2064
             trap "$cleanup_command" EXIT
             if ! awk '
-                !inserted && $0 !~ /^[[:space:]]*#/ && /(^|[;&|[:space:]])(source|[.]|\\[.])[[:space:]]+[^#]*oh-my-zsh\.sh/ {
+                /^[[:space:]]*ZSH_THEME=/ { empty=($0 ~ /^[[:space:]]*ZSH_THEME=""[[:space:]]*$/) }
+                !inserted && !empty && $0 !~ /^[[:space:]]*#/ && /(^|[;&|[:space:]])(source|[.]|\\[.])[[:space:]]+[^#]*oh-my-zsh\.sh/ {
                     print "# >>> setup-ubuntu.sh prompt-theme >>>"
                     print "ZSH_THEME=\"\""
                     print "# <<< setup-ubuntu.sh prompt-theme <<<"
@@ -1199,6 +1209,10 @@ prepare_prompt_config() (
     # A legacy hook already owns its registration when Starship failed to update.
     if active_line_contains '__wt_update_cwd' "$file"; then return 0; fi
     begin_component_config cwd "$file"
+    if active_line_contains '__env_setup_wsl_update_cwd' "$file"; then
+        end_component_config cwd "$file"
+        return 0
+    fi
     cat >>"$file" <<'HOOK'
 __env_setup_wsl_update_cwd() {
     local windows_path
@@ -1222,10 +1236,9 @@ fi
 HOOK
     else
         cat >>"$file" <<'HOOK'
-typeset -ga precmd_functions
-if (( ! ${precmd_functions[(Ie)__env_setup_wsl_update_cwd]} )); then
-    precmd_functions+=(__env_setup_wsl_update_cwd)
-fi
+autoload -Uz add-zsh-hook
+add-zsh-hook chpwd __env_setup_wsl_update_cwd
+__env_setup_wsl_update_cwd
 HOOK
     fi
     end_component_config cwd "$file"
@@ -1411,8 +1424,14 @@ prepare_shell_config() (
     if [ "${STEP_STATES[STEP_USER_BIN]:-}" = '成功' ] || [ "${STEP_STATES[STEP_UV]:-}" = '成功' ] ||
         [ "${STEP_STATES[STEP_STARSHIP]:-}" = '成功' ]; then
         begin_component_config paths "$temporary_file"
-        # shellcheck disable=SC2016
-        append_once 'export PATH="$HOME/.local/bin:$PATH"' "$temporary_file"
+        if [ "$SHELL_NAME" = zsh ]; then
+            append_once 'typeset -U path PATH' "$temporary_file"
+            # shellcheck disable=SC2016
+            append_once 'path=("$HOME/.local/bin" $path)' "$temporary_file"
+        else
+            # shellcheck disable=SC2016
+            append_once 'export PATH="$HOME/.local/bin:$PATH"' "$temporary_file"
+        fi
         end_component_config paths "$temporary_file"
     fi
     if [ "${STEP_STATES[STEP_BREW]:-}" = '成功' ] || [ "${STEP_STATES[STEP_LAZY_BREW]:-}" = '成功' ]; then
@@ -1421,14 +1440,10 @@ prepare_shell_config() (
         # shellcheck disable=SC2016
         printf -v brew_line 'eval "$(%q shellenv %s)"' "$brew_path" "$SHELL_NAME"
         begin_component_config homebrew "$temporary_file"
-        append_once "$brew_line" "$temporary_file"
+        if ! active_line_contains "$brew_line" "$temporary_file"; then
+            printf 'if [ -x %q ]; then\n    %s\nfi\n' "$brew_path" "$brew_line" >>"$temporary_file"
+        fi
         end_component_config homebrew "$temporary_file"
-    fi
-    if [ "${STEP_STATES[STEP_BREW]:-}" = '成功' ]; then
-        begin_component_config eza "$temporary_file"
-        append_once 'alias ls="eza -al --git --group-directories-first --icons=auto"' "$temporary_file"
-        append_once 'alias la="eza -alG --git --group-directories-first --icons=auto"' "$temporary_file"
-        end_component_config eza "$temporary_file"
     fi
     if [ "$SHELL_NAME" = bash ] && [ "${STEP_STATES[STEP_FZF]:-}" = '成功' ]; then
         begin_component_config fzf "$temporary_file"
@@ -1442,25 +1457,50 @@ FZF
         end_component_config fzf "$temporary_file"
     fi
     if [ "$SHELL_NAME" = zsh ]; then
-        begin_component_config completion "$temporary_file"
-        append_once "zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'" "$temporary_file"
-        if [ "${STEP_STATES[STEP_OMZ]:-}" != '成功' ]; then
+        remove_managed_block '# >>> setup-ubuntu.sh completion >>>' '# <<< setup-ubuntu.sh completion <<<' "$temporary_file"
+        if [ "${STEP_STATES[STEP_OMZ]:-}" != '成功' ] && ! active_line_contains 'oh-my-zsh.sh' "$temporary_file"; then
+            begin_component_config completion "$temporary_file"
+            append_once "zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'" "$temporary_file"
             append_once 'autoload -Uz compinit; compinit' "$temporary_file"
+            end_component_config completion "$temporary_file"
         fi
-        end_component_config completion "$temporary_file"
         if [ "${STEP_STATES[STEP_OMZ]:-}" = '成功' ]; then
             begin_component_config oh-my-zsh "$temporary_file"
             if ! active_line_contains 'oh-my-zsh.sh' "$temporary_file"; then
                 local omz_line
-                printf -v omz_line 'export ZSH=%q' "$OMZ_DIR"
+                if [ "$OMZ_DIR" = "$HOME/.oh-my-zsh" ]; then
+                    # shellcheck disable=SC2016
+                    omz_line='export ZSH="$HOME/.oh-my-zsh"'
+                else
+                    printf -v omz_line 'export ZSH=%q' "$OMZ_DIR"
+                fi
                 append_unless_active_line_contains 'export ZSH=' "$omz_line" "$temporary_file"
                 # Preserve user themes, including an explicitly empty theme.
-                append_unless_active_line_contains 'ZSH_THEME=' 'ZSH_THEME="robbyrussell"' "$temporary_file"
+                if [ "${STEP_STATES[STEP_STARSHIP]:-}" != '成功' ] &&
+                    { [ "${SELECTED[5]}" -eq 0 ] || ! active_line_contains 'starship init zsh' "$temporary_file"; }; then
+                    append_unless_active_line_contains 'ZSH_THEME=' 'ZSH_THEME="robbyrussell"' "$temporary_file"
+                fi
                 # shellcheck disable=SC2016
                 append_once 'source "$ZSH/oh-my-zsh.sh"' "$temporary_file"
             fi
             end_component_config oh-my-zsh "$temporary_file"
         fi
+    fi
+    if [ "${STEP_STATES[STEP_BREW]:-}" = '成功' ]; then
+        begin_component_config eza "$temporary_file"
+        local alias_line aliases=()
+        for alias_line in 'alias ls="eza -al --git --group-directories-first --icons=auto"' \
+            'alias la="eza -alG --git --group-directories-first --icons=auto"'; do
+            if ! active_line_contains "$alias_line" "$temporary_file"; then
+                aliases+=("$alias_line")
+            fi
+        done
+        if [ "${#aliases[@]}" -gt 0 ]; then
+            printf 'if command -v eza >/dev/null 2>&1; then\n' >>"$temporary_file"
+            printf '    %s\n' "${aliases[@]}" >>"$temporary_file"
+            printf 'fi\n' >>"$temporary_file"
+        fi
+        end_component_config eza "$temporary_file"
     fi
     printf '%s\n' "$SHELL_BLOCK_END" >>"$temporary_file"
     if [ "$SHELL_NAME" = zsh ] && [ "${STEP_STATES[STEP_OMZ]:-}" = '成功' ]; then
