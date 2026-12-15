@@ -133,13 +133,6 @@ BUNDLED_STATUSLINES = {
                 summary="Catppuccin Mocha Powerline ribbon with effort capsules",
                 nerd_font=True,
             ),
-            StatuslineVariant(
-                id="minimal",
-                label="Minimal Editorial",
-                source="scripts/statusline/antigravity/minimal.py",
-                summary="Zero-chrome warm typographic flow with natural connectors",
-                nerd_font=False,
-            ),
         ),
     ),
 }

@@ -132,7 +132,6 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | [`statusline.sh`](scripts/statusline/claude/statusline.sh) | Claude Code | 状态栏脚本 |
 | [`powerline.py`](scripts/statusline/antigravity/powerline.py) | Antigravity CLI (`agy`) | Powerline 风格状态栏脚本（Catppuccin Mocha 配色，需 Nerd Font）。 |
 | [`matrix.py`](scripts/statusline/antigravity/matrix.py) | Antigravity CLI (`agy`) | 框线分栏矩阵风格状态栏脚本（Bento 网格，无需 Nerd Font）。 |
-| [`minimal.py`](scripts/statusline/antigravity/minimal.py) | Antigravity CLI (`agy`) | 极简纯排版风格状态栏脚本（无边框无底色，无需 Nerd Font）。 |
 | [`powerline.ts`](scripts/statusline/pi/powerline.ts) | Pi Coding Agent | 同 Antigravity 一样的 UI |
 | [`matrix.ts`](scripts/statusline/pi/matrix.ts) | Pi Coding Agent | 框线分栏矩阵风格状态栏脚本（无需 Nerd Font） |
 

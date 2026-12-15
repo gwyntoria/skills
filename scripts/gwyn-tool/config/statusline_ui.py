@@ -77,25 +77,6 @@ VARIANT_PREVIEWS = {
         + paint("2", " │"),
         paint("2", "╰──────────────────────────┴───────────── v0.4.2 · 17:30 ─╯"),
     ),
-    ("agy", "minimal"): (
-        paint("1;33", "● tool")
-        + paint("2", " (2 sub) · ")
-        + paint("1;97", "Gemini 4 Neon ")
-        + paint("1;33", "◆ high ")
-        + paint("2", "/")
-        + paint("33", "auto")
-        + paint("2", " · in ")
-        + paint("37", "~/skills")
-        + paint("2", " on ")
-        + paint("1;32", "main"),
-        paint("2", "ctx ")
-        + paint("33", "●●●○○ 68%")
-        + paint("2", " (142K in / 18K out) · 5h ")
-        + paint("32", "72%")
-        + paint("2", " / 7d ")
-        + paint("32", "88%")
-        + paint("2", " · v0.4.2 17:30"),
-    ),
     ("claude", "default"): (
         paint("1;36", "Opus 4.6")
         + paint("2", " | ")
