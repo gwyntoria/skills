@@ -127,7 +127,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 | 脚本 | 运行环境 | 说明 |
 | --- | --- | --- |
-| [`setup-ubuntu.sh`](scripts/setup-ubuntu.sh) | Ubuntu（原生 / WSL） | 通过 TUI 选择基础包、开发环境与 AI 工具，选择 Fish/Zsh/Bash（默认 Fish）、准备启动配置并切换默认 shell |
+| [`setup-ubuntu.sh`](scripts/setup-ubuntu.sh) | Ubuntu（原生 / WSL） | 当前可选 Fish（默认）、Zsh 或 Bash，按组件安装并合并启动配置。[重写规格](docs/setup-ubuntu/README.md)已定稿，尚未实现。 |
 | [`gwyn.sh`](scripts/gwyn.sh) | macOS / Linux | 更新 Skill、已支持的 Agent、Homebrew 和 npm 全局包。传入 `tool` 打开 TUI，安装、清理、卸载或查看已支持的 Agent、Skills 和 Rules |
 | [`claude-code.sh`](scripts/statusline/claude-code.sh) | Claude Code | 状态栏脚本 |
 | [`antigravity.py`](scripts/statusline/antigravity.py) | Antigravity CLI (`agy`) | Powerline 风格状态栏脚本（Catppuccin Mocha 配色，需 Nerd Font）。 |

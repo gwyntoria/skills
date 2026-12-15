@@ -1,5 +1,7 @@
 # 写入 shell 配置前先备份，安装前原件与每次改动分开保存
 
+当前脚本沿用此策略。重写版采用 [ADR 0002](0002-replace-selected-shell-config.md)。
+
 `setup-ubuntu.sh` 会改写 `~/.bashrc`、`~/.zshrc`、`~/.config/fish/config.fish`。它保留合并语义：用户自有内容留在原处，脚本只更新自己管理的 `setup-ubuntu.sh` 托管块，并兼容读取旧 `env-setup-wsl.sh` 标记，因此"把配置改写成只有托管内容"会毁掉用户的 alias、`ZSH_THEME` 和第三方 `source`。为了任何一次改动后都能回滚，写入前在同一目录留下两份备份：`<配置名>.pre-env-setup-wsl.bak` 是首次写入前（文件尚未被本脚本托管时）建立的安装前原件，只此一份、永不覆盖；`<配置名>.env-setup-wsl.bak-<UTC 时间戳>` 是每次改动各一份的上一版。备份失败即放弃覆盖，原文件保持不动。
 
 ## Considered Options
