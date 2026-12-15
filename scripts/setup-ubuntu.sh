@@ -159,7 +159,7 @@ usage() {
   APT 基础包：${APT_BASE_PACKAGES[*]}
   APT Shell 包：Zsh 选择 zsh；Bash 选择 bash-completion
   Homebrew CLI：${BREW_CLI_FORMULAE[*]}
-  开发运行时：Homebrew node@24（含 npm）；uv 管理的 Python 3.14
+  开发运行时：Homebrew ${NODE_FORMULA}（含 npm）；uv 管理的 Python ${PYTHON_VERSION}
   Zsh 专属：GitHub 上的 Oh My Zsh、zsh-autosuggestions、zsh-syntax-highlighting
   已有普通 CLI、Oh My Zsh 和插件会复用，不主动升级；其他版本 Node.js 与系统 Python 保持共存。
 
@@ -759,12 +759,12 @@ stage_runtimes() {
 
     CURRENT_COMPONENT="uv Python ${PYTHON_VERSION}"
     local python_path=""
-    if python_path=$(uv python find "$PYTHON_VERSION" 2>/dev/null); then
+    if python_path=$(uv python find --managed-python --system "$PYTHON_VERSION" 2>/dev/null); then
         printf '复用已有 uv Python %s：%s\n' "$PYTHON_VERSION" "$python_path"
     else
         printf '安装 uv 管理的 Python %s...\n' "$PYTHON_VERSION"
         uv python install "$PYTHON_VERSION"
-        if ! python_path=$(uv python find "$PYTHON_VERSION"); then
+        if ! python_path=$(uv python find --managed-python --system "$PYTHON_VERSION"); then
             printf '错误：uv 未返回 Python %s 的路径。\n' "$PYTHON_VERSION" >&2
             return 1
         fi
@@ -923,16 +923,29 @@ fi
 
 typeset -U path PATH
 _setup_ubuntu_prepend_path() {
-    case ":$PATH:" in
-    *":$1:"*) ;;
-    *) PATH="$1:$PATH" ;;
-    esac
+    local dir="$1" remaining="$PATH" part new_path="$1"
+    while [ -n "$remaining" ]; do
+        case "$remaining" in
+        *:*)
+            part="${remaining%%:*}"
+            remaining="${remaining#*:}"
+            ;;
+        *)
+            part="$remaining"
+            remaining=""
+            ;;
+        esac
+        if [ "$part" != "$dir" ]; then
+            new_path="$new_path:$part"
+        fi
+    done
+    PATH="$new_path"
 }
 _setup_ubuntu_prepend_path "$HOME/.local/bin"
 _setup_ubuntu_prepend_path @@UV_PYTHON_BIN@@
 _setup_ubuntu_prepend_path @@NODE_BIN@@
 unset -f _setup_ubuntu_prepend_path
-export UV_PYTHON=3.14
+export UV_PYTHON=@@PYTHON_VERSION@@
 
 export ZSH="$HOME/.oh-my-zsh"
 ZSH_THEME=""
@@ -943,12 +956,28 @@ plugins=(
     copypath
     extract
     fzf
-    zsh-autosuggestions
-    zsh-syntax-highlighting
 )
 if [ -r "$ZSH/oh-my-zsh.sh" ]; then
     source "$ZSH/oh-my-zsh.sh"
 fi
+_setup_ubuntu_source_zsh_plugin() {
+    local plugin="$1" suffix dir file
+    for suffix in .plugin.zsh .zsh; do
+        for dir in "${ZSH_CUSTOM:-$ZSH/custom}/plugins/$plugin" "$ZSH/plugins/$plugin"; do
+            file="$dir/$plugin$suffix"
+            if [ -r "$file" ]; then
+                source "$file"
+                return 0
+            fi
+        done
+    done
+    return 0
+}
+for _setup_ubuntu_plugin in zsh-autosuggestions zsh-syntax-highlighting; do
+    _setup_ubuntu_source_zsh_plugin "$_setup_ubuntu_plugin"
+done
+unset -f _setup_ubuntu_source_zsh_plugin
+unset _setup_ubuntu_plugin
 zstyle ':completion:*' matcher-list 'm:{a-zA-Z}={A-Za-z}'
 
 HISTSIZE=50000
@@ -1020,16 +1049,29 @@ elif command -v brew >/dev/null 2>&1; then
 fi
 
 _setup_ubuntu_prepend_path() {
-    case ":$PATH:" in
-    *":$1:"*) ;;
-    *) PATH="$1:$PATH" ;;
-    esac
+    local dir="$1" remaining="$PATH" part new_path="$1"
+    while [ -n "$remaining" ]; do
+        case "$remaining" in
+        *:*)
+            part="${remaining%%:*}"
+            remaining="${remaining#*:}"
+            ;;
+        *)
+            part="$remaining"
+            remaining=""
+            ;;
+        esac
+        if [ "$part" != "$dir" ]; then
+            new_path="$new_path:$part"
+        fi
+    done
+    PATH="$new_path"
 }
 _setup_ubuntu_prepend_path "$HOME/.local/bin"
 _setup_ubuntu_prepend_path @@UV_PYTHON_BIN@@
 _setup_ubuntu_prepend_path @@NODE_BIN@@
 unset -f _setup_ubuntu_prepend_path
-export UV_PYTHON=3.14
+export UV_PYTHON=@@PYTHON_VERSION@@
 
 HISTSIZE=50000
 HISTFILESIZE=50000
@@ -1132,6 +1174,7 @@ render_config_stream() {
         replace_token '@@BREW_BIN@@' "$QUOTED_BREW_BIN"
         replace_token '@@NODE_BIN@@' "$QUOTED_NODE_BIN"
         replace_token '@@UV_PYTHON_BIN@@' "$QUOTED_UV_PYTHON_BIN"
+        replace_token '@@PYTHON_VERSION@@' "$PYTHON_VERSION"
         printf '%s\n' "$RENDERED_LINE"
     done
 }

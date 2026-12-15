@@ -30,7 +30,7 @@ curl -fsSL https://raw.githubusercontent.com/gwyntoria/skills/refs/heads/main/sc
 | 开发运行时 | Homebrew node@24（含 npm）；uv 管理的 Python 3.14 |
 | GitHub，仅 Zsh | Oh My Zsh、zsh-autosuggestions、zsh-syntax-highlighting |
 
-安装依次显示环境检查、APT 基础包、Homebrew、CLI 工具、开发运行时、所选 Shell 与插件、写入配置、切换登录 Shell 八个阶段。任一阶段失败立即停止，保留已安装的软件，不写入配置也不切换登录 Shell。已有普通 CLI（来源不限）、Oh My Zsh 和插件会复用，不主动升级；其他版本 Node.js 不能替代 Homebrew node@24；系统 Python、其他 Node.js、nvm、pyenv 和旧 npm 配置保持原样。
+安装依次显示环境检查、APT 基础包、Homebrew、CLI 工具、开发运行时、所选 Shell 与插件、写入配置、切换登录 Shell 八个阶段。任一阶段失败立即停止，保留已安装的软件；写入配置前的失败不写入配置也不切换登录 Shell，登录 Shell 切换失败则保留新配置并打印手动切换命令。已有普通 CLI（来源不限）、Oh My Zsh 和插件会复用，不主动升级；其他版本 Node.js 不能替代 Homebrew node@24；系统 Python、其他 Node.js、nvm、pyenv 和旧 npm 配置保持原样。
 
 ## 生成的配置
 
