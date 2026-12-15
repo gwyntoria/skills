@@ -97,6 +97,13 @@ BUNDLED_STATUSLINES = {
         default_variant="powerline",
         variants=(
             StatuslineVariant(
+                id="matrix",
+                label="Framed Matrix",
+                source="scripts/statusline/pi/matrix.ts",
+                summary="2D rounded Bento grid with border headers & footer",
+                nerd_font=False,
+            ),
+            StatuslineVariant(
                 id="powerline",
                 label="Powerline",
                 source="scripts/statusline/pi/powerline.ts",
@@ -113,18 +120,18 @@ BUNDLED_STATUSLINES = {
         default_variant="powerline",
         variants=(
             StatuslineVariant(
-                id="powerline",
-                label="Powerline",
-                source="scripts/statusline/antigravity/powerline.py",
-                summary="Catppuccin Mocha Powerline ribbon with effort capsules",
-                nerd_font=True,
-            ),
-            StatuslineVariant(
                 id="matrix",
                 label="Framed Matrix",
                 source="scripts/statusline/antigravity/matrix.py",
                 summary="2D rounded Bento grid with border headers & footer",
                 nerd_font=False,
+            ),
+            StatuslineVariant(
+                id="powerline",
+                label="Powerline",
+                source="scripts/statusline/antigravity/powerline.py",
+                summary="Catppuccin Mocha Powerline ribbon with effort capsules",
+                nerd_font=True,
             ),
             StatuslineVariant(
                 id="minimal",
