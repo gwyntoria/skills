@@ -17,6 +17,7 @@ const colors = {
 
 const reset = "\x1b[0m";
 const fg = (color: RGB) => `\x1b[38;2;${color.join(";")}m`;
+const bg = (color: RGB) => `\x1b[48;2;${color.join(";")}m`;
 const paint = (color: RGB, text: string, bold = false) => fg(color) + (bold ? "\x1b[1m" : "") + text + reset;
 const label = (text: string) => stripVTControlCharacters(text).replace(/\p{Cc}/gu, " ");
 
@@ -28,14 +29,26 @@ const states = {
 	wait: [colors.red, "▲ wait"],
 } as const;
 
+const maxBadge: readonly [fg: RGB, bg: RGB] = [[240, 204, 255], [61, 33, 89]];
+const maxRamp: readonly RGB[] = [
+	[158, 114, 245], [188, 154, 252], [212, 174, 255], [231, 206, 255], [247, 242, 255],
+];
+
 const efforts: Record<string, [string, number, RGB]> = {
 	off: ["Off", 0, colors.muted], minimal: ["Min", 1, [150, 162, 188]],
 	low: ["Low", 2, colors.sky], medium: ["Med", 3, colors.yellow],
-	high: ["High", 4, [250, 148, 84]], xhigh: ["XHigh", 5, colors.red], max: ["Max", 5, [255, 96, 128]],
+	high: ["High", 4, [250, 148, 84]], xhigh: ["XHigh", 5, colors.red],
 };
 
 function effortMeter(level?: string): string {
-	if (!level || !efforts[level]) return "";
+	if (!level) return "";
+	if (level === "max") {
+		const [text, surface] = maxBadge;
+		const badge = bg(surface) + fg(text) + "\x1b[1m Max " + reset;
+		const bars = maxRamp.map(color => fg(color) + "▰").join("") + reset;
+		return "  " + badge + " " + bars;
+	}
+	if (!efforts[level]) return "";
 	const [name, filled, color] = efforts[level];
 	return "  " + paint(color, name + " " + "▰".repeat(filled)) + paint(colors.track, "▱".repeat(5 - filled));
 }
