@@ -562,14 +562,13 @@ class SkillInstall(Installation):
         self.reset()
 
     def default_targets(self):
+        keys = ("shared", "claude")
         if self.scope == "project":
-            keys = ("shared", "claude")
             defaults = {"shared"} | agent_list.installed_agents(("claude",))
         else:
-            keys = ("shared", "agy", "claude")
             defaults = set(
                 self.session.manifest.skill_default_targets
-            ) | agent_list.installed_agents(("agy", "claude"))
+            ) | agent_list.installed_agents(("claude",))
         return {index for index, key in enumerate(keys) if key in defaults}
 
     def reset(self):
@@ -655,10 +654,7 @@ class SkillInstall(Installation):
     def choose_agents(self):
         if not self.selected:
             return False
-        choices = {"codex": "Shared"}
-        if self.scope == "global":
-            choices["antigravity"] = AGENTS["agy"]
-        choices["claude-code"] = AGENTS["claude"]
+        choices = {"universal": "Shared", "claude-code": AGENTS["claude"]}
         self.agents = self.session.select_agents(
             f"{self.title} / Agents for skills", choices, self.targets
         )
@@ -806,10 +802,8 @@ class SkillInstall(Installation):
 
     def target_labels(self):
         labels = []
-        if "codex" in self.agents:
+        if "universal" in self.agents:
             labels.append("Shared")
-        if "antigravity" in self.agents:
-            labels.append("Antigravity")
         if "claude-code" in self.agents:
             labels.append("Claude Code")
         return tuple(labels)

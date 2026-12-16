@@ -39,13 +39,7 @@ from .list_local_ui import (
 
 
 SKILL_TARGET_TO_LOCAL = {
-    "codex": "shared",
-    "antigravity": "agy",
-    "claude-code": "claude",
-}
-SKILL_TARGET_TO_CLI = {
-    "codex": None,
-    "antigravity": "agy",
+    "universal": "shared",
     "claude-code": "claude",
 }
 REMOVAL_LOCATION_LABELS_SKILL = {
@@ -227,18 +221,19 @@ class ContentInstallWorkbench:
 
     def _default_skill_targets(self) -> set[str]:
         if self.scope == "project":
-            defaults = {"codex"}
+            defaults = {"universal"}
             if "claude" in self.installed_clis:
                 defaults.add("claude-code")
             return defaults
         defaults: set[str] = set()
         if "shared" in self.session.manifest.skill_default_targets:
-            defaults.add("codex")
-        if "agy" in self.installed_clis:
-            defaults.add("antigravity")
-        if "claude" in self.installed_clis:
+            defaults.add("universal")
+        if (
+            "claude" in self.session.manifest.skill_default_targets
+            or "claude" in self.installed_clis
+        ):
             defaults.add("claude-code")
-        return defaults or {"codex"}
+        return defaults or {"universal"}
 
     def _default_rule_targets(self) -> set[str]:
         if self.scope == "project":
@@ -267,25 +262,14 @@ class ContentInstallWorkbench:
                 else root / ".claude"
             )
             defs = [
-                ("codex", "Shared", short_path(root / ".agents/skills"), True),
-            ]
-            if self.scope == "global":
-                defs.append(
-                    (
-                        "antigravity",
-                        AGENTS["agy"],
-                        short_path(self.session.home / SKILL_DIRECTORIES["agy"]),
-                        "agy" in self.installed_clis,
-                    )
-                )
-            defs.append(
+                ("universal", "Shared", short_path(root / ".agents/skills"), True),
                 (
                     "claude-code",
                     AGENTS["claude"],
                     short_path(claude_root / "skills"),
                     "claude" in self.installed_clis,
-                )
-            )
+                ),
+            ]
             return defs
 
         if self.scope == "project":
@@ -978,14 +962,10 @@ class SkillInstallPlan(_InstallPlanScreen):
             if self.scope == "global"
             else root / ".claude"
         )
-        shared_label = "Shared" if "codex" in self.agents else "Shared (base)"
+        shared_label = "Shared" if "universal" in self.agents else "Shared (base)"
         targets: list[tuple[str, str, str, Path]] = [
-            ("codex", "SHR", shared_label, root / ".agents/skills"),
+            ("universal", "SHR", shared_label, root / ".agents/skills"),
         ]
-        if "antigravity" in self.agents:
-            targets.append(
-                ("antigravity", "AGY", AGENTS["agy"], home / SKILL_DIRECTORIES["agy"])
-            )
         if "claude-code" in self.agents:
             targets.append(
                 ("claude-code", "CLD", AGENTS["claude"], claude_root / "skills")

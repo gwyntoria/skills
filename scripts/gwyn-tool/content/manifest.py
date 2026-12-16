@@ -11,7 +11,7 @@ CATALOG_FILENAME = "catalog.json"
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parents[1] / CATALOG_FILENAME
 
 SKILL_KINDS = frozenset({"github_archive", "raw_skill_md", "static_list"})
-SKILL_TARGET_KEYS = frozenset({"shared", "agy", "claude"})
+SKILL_TARGET_KEYS = frozenset({"shared", "claude"})
 RULE_TARGET_KEYS = frozenset({"codex", "pi", "agy", "claude"})
 RULE_SOURCE_KEYS = frozenset({"waza", "gwyntoria"})
 SKILL_SOURCE_KEYS = frozenset(
