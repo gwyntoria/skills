@@ -24,6 +24,7 @@
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 代码运行流程、关键概念、文件地图和注意事项 |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 带来源引用和置信度分级的调查结果，区分证据、推断和未知 |
 | [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查脚本 |
+| [`delegate-pi`](skills/work/delegate-pi/SKILL.md) | 在 Codex / Antigravity 等非 Pi 宿主中，按 `pi-subagent-routing` 将执行类子代理派发给本地 `pi` CLI | 通过内置脚本动态解析路由表并调用 `pi -p` 执行任务 |
 
 ### writing
 
@@ -64,6 +65,10 @@ $why 这个超时阈值被设为当前值？
 
 ```text
 $review-chinese-writing 审查刚才编辑的文章
+```
+
+```text
+$delegate-pi 按当前计划派发执行任务给 pi
 ```
 
 </details>
