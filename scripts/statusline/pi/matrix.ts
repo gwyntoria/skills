@@ -1,6 +1,7 @@
 // Preview: pi --no-session --no-extensions -e ./scripts/statusline/pi/matrix.ts
-import { homedir, hostname } from "node:os";
-import { sep } from "node:path";
+import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
+import { dirname, join, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { VERSION, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
@@ -79,23 +80,301 @@ function scaleTokens(count: number): string {
 	return String(count);
 }
 
+function formatCost(cost: number): string {
+	return `$${(Number.isFinite(cost) && cost > 0 ? cost : 0).toFixed(3)}`;
+}
+
+function isUsingSubscription(ctx: ExtensionContext): boolean {
+	const { model } = ctx;
+	if (!model) return false;
+	return model.provider === "kimi-coding"
+		|| (ctx.modelRegistry.isUsingOAuth(model)
+			&& ctx.modelRegistry.getProvider(model.provider)?.auth.oauth?.isSubscription === true);
+}
+
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+const SAFE_RUN_ID = /^[A-Za-z0-9._-]+$/;
+const SUBAGENT_EVENTS = ["subagent:async-complete", "subagent:foreground-complete", "subagent:jobs-changed"] as const;
+
+type UnknownRecord = Record<string, unknown>;
+type SubagentDetails = {
+	mode: string;
+	runId?: string;
+	asyncId?: string;
+	results: unknown[];
+	completions?: unknown[];
+};
+
+function isRecord(value: unknown): value is UnknownRecord {
+	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function readJsonFile(filePath: string): UnknownRecord | undefined {
+	let fd: number | undefined;
+	try {
+		fd = openSync(filePath, "r");
+		const stat = fstatSync(fd);
+		if (!stat.isFile() || stat.size > MAX_JSON_BYTES) return undefined;
+		const buf = Buffer.allocUnsafe(stat.size);
+		let offset = 0;
+		while (offset < buf.length) {
+			const n = readSync(fd, buf, offset, buf.length - offset, null);
+			if (n <= 0) return undefined;
+			offset += n;
+		}
+		const parsed: unknown = JSON.parse(buf.toString("utf-8"));
+		return isRecord(parsed) ? parsed : undefined;
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== undefined) closeSync(fd);
+	}
+}
+
+function parseUsageCost(value: unknown): { cost: number; hasValue: boolean } | undefined {
+	if (!isRecord(value)) return undefined;
+	const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
+	const rawCost = isRecord(value.cost) ? value.cost.total : value.cost;
+	const cost = num(rawCost);
+	const hasValue = cost > 0 || num(value.input) > 0 || num(value.output) > 0
+		|| num(value.cacheRead) > 0 || num(value.cacheWrite) > 0 || num(value.turns) > 0;
+	return { cost, hasValue };
+}
+
+function isSubagentDetails(value: unknown): value is SubagentDetails {
+	return isRecord(value) && typeof value.mode === "string" && Array.isArray(value.results);
+}
+
+function extractSubagentDetails(entry: unknown): SubagentDetails | undefined {
+	if (!isRecord(entry)) return undefined;
+	if (entry.type === "custom_message" && entry.customType === "subagent-slash-result") {
+		const details = isRecord(entry.details) && isRecord(entry.details.result) ? entry.details.result.details : undefined;
+		return isSubagentDetails(details) ? details : undefined;
+	}
+	if (entry.type === "message" && isRecord(entry.message) && entry.message.role === "toolResult" && !entry.message.usage) {
+		const { toolName, details } = entry.message;
+		if (!isSubagentDetails(details)) return undefined;
+		if (toolName === "subagent" || toolName === "subagent_wait"
+			|| "asyncId" in details || "completions" in details || "runId" in details) {
+			return details;
+		}
+	}
+	return undefined;
+}
+
+function extractNotifiedAsyncRuns(entry: unknown): { runId: string; workflow: boolean }[] {
+	if (!isRecord(entry) || entry.type !== "custom_message" || entry.customType !== "subagent-notify") return [];
+	const runs = isRecord(entry.details) && Array.isArray(entry.details.runs) ? entry.details.runs : [];
+	const out: { runId: string; workflow: boolean }[] = [];
+	for (const run of runs) {
+		if (isRecord(run) && typeof run.runId === "string" && run.source !== "foreground") {
+			out.push({ runId: run.runId, workflow: run.workflowRunId === run.runId });
+		}
+	}
+	return out;
+}
+
+function subagentTempRoot(): string {
+	const configured = process.env.PI_SUBAGENTS_TEMP_ROOT?.trim();
+	if (configured) return resolve(configured);
+	const sanitize = (s: string) => s.trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "unknown";
+	let scope = "shared";
+	if (typeof process.getuid === "function") {
+		scope = `uid-${process.getuid()}`;
+	} else {
+		let user = process.env.USERNAME || process.env.USER || process.env.LOGNAME || "";
+		if (!user) {
+			try { user = userInfo().username; } catch { /* ignore */ }
+		}
+		if (user) scope = `user-${sanitize(user)}`;
+		else {
+			const home = process.env.USERPROFILE || process.env.HOME || homedir();
+			if (home) scope = `home-${sanitize(home)}`;
+		}
+	}
+	return join(tmpdir(), `pi-subagents-${scope}`);
+}
+
+function readMetadataUsage(
+	artifactsDirs: Iterable<string>,
+	runId: string,
+	agent: string,
+	indexes: (number | undefined)[] = [0, undefined],
+): { cost: number; hasValue: boolean } | undefined {
+	if (!SAFE_RUN_ID.test(runId)) return undefined;
+	const safeAgent = agent.replace(/[^\w.-]/g, "_");
+	for (const dir of artifactsDirs) {
+		for (const index of indexes) {
+			const suffix = index !== undefined ? `_${index}` : "";
+			const meta = readJsonFile(join(dir, `${runId}_${safeAgent}${suffix}_meta.json`));
+			if (!meta || meta.runId !== runId || meta.agent !== agent) continue;
+			const parsed = parseUsageCost(meta.usage);
+			if (parsed?.hasValue) return parsed;
+		}
+	}
+	return undefined;
+}
+
+function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<ExtensionContext["sessionManager"]["getEntries"]>) {
+	let cost = 0;
+	let hasPendingAsync = false;
+	const seen = new Set<string>();
+	const workflowRunIds = new Set<string>();
+	const asyncRunIds = new Set<string>();
+	const completedRunIds = new Set<string>();
+
+	const addChild = (usage: { cost: number; hasValue: boolean } | undefined, identity?: string): boolean => {
+		if (!usage?.hasValue) return false;
+		if (identity) {
+			if (seen.has(identity)) return true;
+			seen.add(identity);
+		}
+		cost += usage.cost;
+		return true;
+	};
+	const resultIdentity = (r: UnknownRecord) =>
+		typeof r.runId === "string" && r.runId ? `run:${r.runId}`
+			: typeof r.sessionFile === "string" && r.sessionFile ? `session:${r.sessionFile}` : undefined;
+
+	for (const entry of entries) {
+		for (const run of extractNotifiedAsyncRuns(entry)) {
+			(run.workflow ? workflowRunIds : asyncRunIds).add(run.runId);
+		}
+		const details = extractSubagentDetails(entry);
+		if (!details) continue;
+		if (details.mode === "workflow" && typeof details.runId === "string" && details.asyncId) {
+			workflowRunIds.add(details.runId);
+		} else if (typeof details.asyncId === "string" && details.results.length === 0) {
+			asyncRunIds.add(details.asyncId);
+		}
+		for (const item of details.results) {
+			if (isRecord(item)) addChild(parseUsageCost(item.usage), resultIdentity(item));
+		}
+		if (Array.isArray(details.completions)) {
+			for (const completion of details.completions) {
+				if (!isRecord(completion)) continue;
+				if (typeof completion.runId === "string") {
+					if (completion.mode === "workflow") workflowRunIds.add(completion.runId);
+					completedRunIds.add(completion.runId);
+				}
+				if (Array.isArray(completion.results)) {
+					for (const item of completion.results) {
+						if (isRecord(item)) addChild(parseUsageCost(item.usage), resultIdentity(item));
+					}
+				}
+			}
+		}
+	}
+
+	if (workflowRunIds.size === 0 && asyncRunIds.size === 0) {
+		return { cost, hasPendingAsync };
+	}
+
+	const tempRoot = subagentTempRoot();
+	const asyncRoot = join(tempRoot, "async-subagent-runs");
+	const artifactsDirs = new Set<string>();
+	let sessionFile: string | undefined;
+	try { sessionFile = ctx.sessionManager.getSessionFile(); } catch { /* ignore */ }
+	if (sessionFile) artifactsDirs.add(join(dirname(sessionFile), "subagent-artifacts"));
+	const addProjectArtifacts = (dir: unknown) => {
+		if (typeof dir === "string" && dir) artifactsDirs.add(join(dir, ".pi", "subagents", "artifacts"));
+	};
+	addProjectArtifacts(ctx.cwd);
+	artifactsDirs.add(join(tempRoot, "artifacts"));
+
+	for (const workflowRunId of workflowRunIds) {
+		if (!SAFE_RUN_ID.test(workflowRunId)) continue;
+		const status = readJsonFile(join(asyncRoot, workflowRunId, "status.json"));
+		addProjectArtifacts(status?.cwd);
+		const receipt = readJsonFile(join(asyncRoot, workflowRunId, "workflow-receipt.json"));
+		if (!receipt || receipt.workflowRunId !== workflowRunId || !isRecord(receipt.entries)) {
+			hasPendingAsync = true;
+			continue;
+		}
+		const summaryChildren = new Map<string, UnknownRecord>();
+		if (isRecord(receipt.workflowChildren) && Array.isArray(receipt.workflowChildren.children)) {
+			for (const child of receipt.workflowChildren.children) {
+				if (isRecord(child) && typeof child.childId === "string") summaryChildren.set(child.childId, child);
+			}
+		}
+		const refs = new Map<string, string | undefined>();
+		const addRef = (runId: unknown, agent: unknown) => {
+			if (typeof runId !== "string" || !runId) return;
+			const name = typeof agent === "string" && agent ? agent : undefined;
+			if (!refs.has(runId) || (!refs.get(runId) && name)) refs.set(runId, name);
+		};
+		for (const [key, item] of Object.entries(receipt.entries)) {
+			if (!isRecord(item)) continue;
+			const summaryChild = summaryChildren.get(key);
+			const cont = isRecord(item.continuation) && Array.isArray(item.continuation.runIds) ? item.continuation.runIds : [];
+			const runIds = cont.length ? cont : item.latestRunId ? [item.latestRunId] : summaryChild?.runId ? [summaryChild.runId] : [];
+			const agent = item.agent ?? summaryChild?.agent;
+			for (const runId of runIds) addRef(runId, agent);
+		}
+		for (const [childId, child] of summaryChildren) {
+			if (!Object.hasOwn(receipt.entries, childId)) addRef(child.runId, child.agent);
+		}
+		for (const [runId, agent] of refs) {
+			if (seen.has(`run:${runId}`)) continue;
+			if (!agent || !addChild(readMetadataUsage(artifactsDirs, runId, agent), `run:${runId}`)) {
+				hasPendingAsync = true;
+			}
+		}
+	}
+
+	for (const asyncRunId of asyncRunIds) {
+		if (completedRunIds.has(asyncRunId) || !SAFE_RUN_ID.test(asyncRunId)) continue;
+		const status = readJsonFile(join(asyncRoot, asyncRunId, "status.json"));
+		const steps = status && Array.isArray(status.steps) ? status.steps : undefined;
+		if (!steps?.length) {
+			hasPendingAsync = true;
+			continue;
+		}
+		addProjectArtifacts(status?.cwd);
+		steps.forEach((step, index) => {
+			if (!isRecord(step) || typeof step.agent !== "string") {
+				hasPendingAsync = true;
+				return;
+			}
+			const flatIndex = steps.length > 1 ? index : undefined;
+			const identity = flatIndex === undefined ? `run:${asyncRunId}` : `run:${asyncRunId}:${flatIndex}`;
+			if (seen.has(identity)) return;
+			const usage = readMetadataUsage(artifactsDirs, asyncRunId, step.agent, flatIndex === undefined ? [undefined, 0] : [flatIndex]);
+			const resolved = addChild(usage, identity);
+			if (!resolved || step.status === "pending" || step.status === "running") hasPendingAsync = true;
+		});
+	}
+
+	return { cost, hasPendingAsync };
+}
+
 function sessionMetrics(ctx: ExtensionContext) {
-	let input = 0, output = 0;
-	for (const entry of ctx.sessionManager.getEntries()) {
+	const entries = ctx.sessionManager.getEntries();
+	let input = 0, output = 0, cost = 0;
+	for (const entry of entries) {
 		const usage = entry.type === "message"
 			? (entry.message.role === "assistant" || entry.message.role === "toolResult" ? entry.message.usage : undefined)
 			: (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary" ? entry.usage : undefined);
 		if (usage) {
 			input += usage.input;
 			output += usage.output;
+			if (Number.isFinite(usage.cost?.total)) cost += usage.cost.total;
 		}
 	}
-	return { input, output, percent: ctx.getContextUsage()?.percent };
+	const subagent = collectSubagentCost(ctx, entries);
+	return {
+		input,
+		output,
+		cost: cost + subagent.cost,
+		hasPendingAsync: subagent.hasPendingAsync,
+		subscription: isUsingSubscription(ctx),
+		percent: ctx.getContextUsage()?.percent,
+	};
 }
 
 function matrix(width: number, agent: string[], workspace: string[], usage: ReturnType<typeof sessionMetrics>, foot: string) {
 	if (width < 5) return [];
-	const { input, output, percent } = usage;
+	const { input, output, cost, subscription, percent } = usage;
 	const used = Math.max(0, Math.min(100, percent ?? 0));
 	const color = percent == null ? colors.muted : used < 60 ? colors.green : used <= 85 ? colors.yellow : colors.red;
 	function meter(blocks: number) {
@@ -103,10 +382,12 @@ function matrix(width: number, agent: string[], workspace: string[], usage: Retu
 		return paint(color, "▓".repeat(filled)) + paint(colors.track, "░".repeat(blocks - filled))
 			+ " " + paint(color, (percent == null ? "?" : used.toFixed(0)) + "%", true);
 	}
+	const costShort = paint(colors.yellow, formatCost(cost));
+	const costText = costShort + (subscription ? paint(colors.subtle, " (sub)") : "");
 	const incoming = paint(colors.sky, scaleTokens(input));
 	const outgoing = paint(colors.sky, scaleTokens(output));
 	const tokens = incoming + paint(colors.subtle, " in") + (output ? "  " + outgoing + paint(colors.subtle, " out") : "");
-	const budget = [meter(8), tokens];
+	const budget = [meter(8) + "  " + costText, tokens];
 
 	const border = (text: string) => paint(colors.border, text);
 	const rule = (n: number) => "─".repeat(n);
@@ -153,8 +434,14 @@ function matrix(width: number, agent: string[], workspace: string[], usage: Retu
 	const [path, git] = workspace;
 	const location = git ? path + " ".repeat(Math.max(2, space - visibleWidth(path) - visibleWidth(git))) + git : path;
 	const compact = incoming + (output ? "/" + outgoing : "");
-	const summary = [meter(8) + "   " + tokens, meter(8) + "  " + compact, meter(6) + "  " + compact]
-		.find(text => visibleWidth(text) <= space) ?? meter(6);
+	const summary = [
+		meter(8) + "   " + tokens + "   " + costText,
+		meter(8) + "  " + tokens + "  " + costText,
+		meter(8) + "  " + compact + "  " + costText,
+		meter(6) + "  " + compact + "  " + costText,
+		meter(6) + "  " + compact + "  " + costShort,
+		meter(6) + "  " + costShort,
+	].find(text => visibleWidth(text) <= space) ?? meter(6);
 	const first = { title: "Agent", span: a, rows: agent };
 	const second = { title: "Workspace & Budget", span, rows: [location, summary] };
 	return stacked ? [...frame([first]).slice(0, 3), ...frame([second], true)] : frame([first, second]);
@@ -201,14 +488,23 @@ export default function (pi: ExtensionAPI) {
 					if (!signal.aborted) tui.requestRender();
 				}
 			};
-			const timer = setInterval(() => void refresh(), 5000);
+			const invalidateMetrics = () => {
+				metrics = undefined;
+				if (!signal.aborted) tui.requestRender();
+			};
+			const timer = setInterval(() => {
+				if (metrics?.usage.hasPendingAsync) metrics = undefined;
+				void refresh();
+			}, 5000);
 			timer.unref();
 			const unsubscribe = footerData.onBranchChange(() => void refresh());
+			const unsubEvents = pi.events ? SUBAGENT_EVENTS.map((channel) => pi.events.on(channel, invalidateMetrics)) : [];
 			const dispose = () => {
 				if (signal.aborted) return;
 				stop.abort();
 				clearInterval(timer);
 				unsubscribe();
+				for (const off of unsubEvents) off();
 				footer = undefined;
 			};
 			footer = { dispose, repaint: () => tui.requestRender() };
