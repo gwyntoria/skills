@@ -1,0 +1,49 @@
+# Pi Subagent Routing Policy
+
+Applies when running in Pi (`pi-subagents`) to delegate subagent tasks across configured `deepseek` and `openai` models.
+
+## Routing Table
+
+| Role | Agent | Model | Thinking | Access |
+| --- | --- | --- | --- | --- |
+| Explorer | `scout` | `deepseek/deepseek-flash` | `high` | Read-only |
+| Implementer | `worker` | `deepseek/deepseek-flash` | `max` | Read/Write |
+| Fixer | `worker` | `deepseek/deepseek-flash` | `max` | Read/Write |
+| Complex Implementer | `worker` | `openai/gpt-6.3-astra` | `high` | Read/Write |
+| Debugger | `worker` | `openai/gpt-6.3-astra` | `high` | Read/Write |
+| Merger | `worker` | `openai/gpt-6.2-sol` | `medium` | Read/Write |
+| Standards Reviewer | `reviewer` | `openai/gpt-6.2-sol` | `high` | Read-only |
+| Spec Reviewer | `reviewer` | `openai/gpt-6.3-astra` | `high` | Read-only |
+
+## Role Selection
+
+Classify each delegated task into one role before dispatching:
+
+- **Explorer**: Read-only codebase reconnaissance, file discovery, and context gathering.
+- **Implementer**: Routine implementation scoped to a single module or clear, unambiguous spec.
+- **Fixer**: Targeted fixes addressing concrete review findings or localized test failures.
+- **Complex Implementer**: Cross-module architecture changes, concurrency/state-machine/security-sensitive paths, underspecified implementations requiring design judgment, or tasks where `Implementer` failed repeatedly.
+- **Debugger**: Root-cause investigation and diagnosis for non-trivial failures, regressions, or flaky behavior.
+- **Merger**: Branch integration, conflict resolution, and post-merge sanity checks.
+- **Standards Reviewer**: Read-only review against repository coding standards, conventions, and maintainability rules.
+- **Spec Reviewer**: Read-only verification that the implementation satisfies requirements, edge cases, and acceptance criteria.
+
+## Dispatch Policy
+
+1. Resolve the task's functional role from the routing table and dispatch through `pi-subagents` (`subagent` / workflow tools).
+2. Explicitly pass the routed `agent`, `model` (`provider/model`), and `thinking` level on every delegation (if the active tool interface accepts thinking via a `provider/model:thinking` suffix instead of a separate `thinking` field, encode the routed level there). Do not rely on implicit defaults for listed roles.
+3. For unknown roles not in the routing table, inherit the parent session's model and thinking level.
+4. Keep read-only roles (`Explorer`, `Standards Reviewer`, `Spec Reviewer`) strictly read-only; instruct them not to modify files or repository state.
+5. Pass an explicit working directory or worktree path when tasks are isolated, and instruct subagents to keep all edits within their assigned workspace.
+
+## Failure and Escalation
+
+- **No silent fallback**: If a routed provider or model fails (missing config, auth error, rate limit, or unavailable model), stop and report the failure instead of silently switching models or execution methods.
+- **Explicit role escalation**: If a task routed to `Implementer` or `Fixer` hits unexpected cross-module complexity or fails repeatedly, the parent agent may explicitly reclassify the task as `Complex Implementer` or `Debugger` and re-dispatch under the new role's routing entry. Note the reclassification in the orchestration trail.
+
+## Constraints
+
+- Preserve upstream workflow semantics, task dependencies, concurrency, and worktree/context isolation.
+- Prevent recursive delegation: instruct subagents to complete their assigned task independently without spawning further subagents unless the upstream workflow explicitly requires nested orchestration.
+- Wait for actual subagent completion and verify edits and test results independently before declaring work complete.
+- Never modify upstream skills to accommodate routing.

@@ -120,6 +120,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
 | [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
 | [`markdown-references-and-images.md`](rules/markdown-references-and-images.md) | 按项目安装，统一 Markdown 笔记的来源脚注、`References` 条目和图片路径 |
+| [`pi-subagent-routing.md`](rules/pi-subagent-routing.md) | 供 Pi 使用，按角色通过 `pi-subagents` 分配 `deepseek` 与 `openai` 模型及思考强度 |
 
 ### 已归档
 

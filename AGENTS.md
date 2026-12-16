@@ -10,6 +10,10 @@ Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes 
 
 Run tests inline or in a temporary directory outside the repository. Keep new test code, fixtures, and test output out of repository files.
 
+## Pi subagent routing
+
+When running in Pi, follow [the Pi subagent routing policy](rules/pi-subagent-routing.md) for all subagent delegations.
+
 ## Agent skills
 
 ### Issue tracker
