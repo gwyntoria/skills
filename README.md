@@ -121,6 +121,10 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
 | [`markdown-references-and-images.md`](rules/markdown-references-and-images.md) | 按项目安装，统一 Markdown 笔记的来源脚注、`References` 条目和图片路径 |
 
+### 已归档
+
+- 按角色路由并通过 `pi` CLI 执行子代理委派的策略。[`pi-delegation.md`](archive/rules/pi-delegation.md)
+
 ## Scripts
 
 [`scripts/`](scripts/) 下包含 Ubuntu 配置脚本、`gwyn` 启动器和状态栏脚本。
