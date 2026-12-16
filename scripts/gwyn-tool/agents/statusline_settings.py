@@ -68,7 +68,7 @@ class StatuslineStatus:
 
 
 PI_POWERLINE_PACKAGE = "npm:pi-powerline-footer"
-STATUSLINE_AGENTS = ("agy", "pi", "claude")
+STATUSLINE_AGENTS = ("pi", "agy", "claude")
 
 BUNDLED_STATUSLINES = {
     "claude": StatuslineSpec(
@@ -94,7 +94,7 @@ BUNDLED_STATUSLINES = {
         filename="pi-statusline.ts",
         subdir="extensions",
         env_override="PI_CODING_AGENT_DIR",
-        default_variant="powerline",
+        default_variant="matrix",
         variants=(
             StatuslineVariant(
                 id="matrix",
@@ -117,7 +117,7 @@ BUNDLED_STATUSLINES = {
         directory=".gemini/antigravity-cli",
         filename="statusline.py",
         command="~/.gemini/antigravity-cli/statusline.py",
-        default_variant="powerline",
+        default_variant="matrix",
         variants=(
             StatuslineVariant(
                 id="matrix",
