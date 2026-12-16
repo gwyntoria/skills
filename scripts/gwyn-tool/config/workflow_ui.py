@@ -793,9 +793,14 @@ class ContentInstallWorkbench:
             self.selection.toggle({(active_repo, n) for n in items}, True)
             self.event = paint("36", f"Selected all in {active_repo}.")
             return False
-        if key in (ord("n"), ord("N")) and items and self.selection is not None:
-            self.selection.toggle({(active_repo, n) for n in items}, False)
-            self.event = paint("36", f"Cleared selection in {active_repo}.")
+        if key in (ord("n"), ord("N")) and self.selection is not None:
+            if self.pane == 0:
+                self.selection.toggle(set(self.selection.requirements), False)
+                self.explicit.clear()
+                self.event = paint("36", "Cleared selection in all sources.")
+            elif self.pane == 1 and items:
+                self.selection.toggle({(active_repo, n) for n in items}, False)
+                self.event = paint("36", f"Cleared selection in {active_repo}.")
             return False
         if key in ENTER:
             return self._execute_install()
