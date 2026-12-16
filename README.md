@@ -24,7 +24,7 @@
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 代码运行流程、关键概念、文件地图和注意事项 |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 带来源引用和置信度分级的调查结果，区分证据、推断和未知 |
 | [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查脚本 |
-| [`delegate-pi`](skills/work/delegate-pi/SKILL.md) | 在 Codex / Antigravity 等非 Pi 宿主中，按 `pi-subagent-routing` 将执行类子代理派发给本地 `pi` CLI | 通过内置脚本动态解析路由表并调用 `pi -p` 执行任务 |
+| [`pi-subagent-routing`](skills/work/pi-subagent-routing/SKILL.md) | 统一维护 Pi 子代理角色路由表：在 Pi 中通过 `pi-subagents` 自动路由全部角色，在 Codex / Antigravity 等宿主中按需将执行类角色派发给本地 `pi` CLI | 内置 `references/routing-policy.md` 单一数据源与 `dispatch-pi.py` 执行脚本 |
 
 ### writing
 
@@ -68,7 +68,7 @@ $review-chinese-writing 审查刚才编辑的文章
 ```
 
 ```text
-$delegate-pi 按当前计划派发执行任务给 pi
+$pi-subagent-routing 按当前计划派发执行任务给 pi
 ```
 
 </details>
@@ -125,7 +125,6 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
 | [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
 | [`markdown-references-and-images.md`](rules/markdown-references-and-images.md) | 按项目安装，统一 Markdown 笔记的来源脚注、`References` 条目和图片路径 |
-| [`pi-subagent-routing.md`](rules/pi-subagent-routing.md) | 供 Pi 使用，按角色通过 `pi-subagents` 分配 `deepseek` 与 `openai` 模型及思考强度 |
 
 ### 已归档
 

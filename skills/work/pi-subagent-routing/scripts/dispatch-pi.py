@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Resolve Pi subagent routing rules and dispatch execution roles via `pi -p`."""
+"""Dispatch execution subagents via `pi -p` using the bundled routing policy."""
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 import shlex
@@ -14,6 +13,9 @@ import dataclasses
 from pathlib import Path
 
 
+ROUTING_POLICY_PATH = (
+    Path(__file__).resolve().parent.parent / "references" / "routing-policy.md"
+)
 POLICY_HEADING = "pi subagent routing policy"
 TABLE_HEADING = "routing table"
 REQUIRED_COLUMNS = ("role", "agent", "model", "thinking", "access")
@@ -22,8 +24,6 @@ CLI_EXECUTION_ROLES = frozenset(
         "explorer",
         "implementer",
         "fixer",
-        "complex implementer",
-        "debugger",
     }
 )
 READ_ONLY_PROMPT = (
@@ -195,62 +195,16 @@ def parse_routing_markdown(text: str) -> list[RouteEntry]:
     return latest_entries
 
 
-def project_rule_candidates(start_dir: Path) -> list[Path]:
-    current = start_dir.resolve()
-    candidates: list[Path] = []
-    while True:
-        candidates.append(current / "rules" / "pi-subagent-routing.md")
-        candidates.append(current / "docs" / "rules" / "pi-subagent-routing.md")
-        if (current / ".git").exists() or current.parent == current:
-            break
-        current = current.parent
-    return candidates
-
-
-def global_pi_agents_path() -> Path:
-    configured = os.environ.get("PI_CODING_AGENT_DIR", "").strip()
-    base = Path(configured or "~/.pi/agent").expanduser()
-    return base / "AGENTS.md"
-
-
-def load_routing_table(
-    routing_file: str | None, workdir: Path
-) -> tuple[Path, list[RouteEntry]]:
-    explicit = routing_file or os.environ.get("PI_ROUTING_FILE", "").strip()
-    if explicit:
-        path = Path(explicit).expanduser().resolve()
-        if not path.is_file():
-            raise RoutingError(f"Routing file not found: {path}")
-        entries = parse_routing_markdown(path.read_text(encoding="utf-8"))
-        if not entries:
-            raise RoutingError(
-                f"No valid 'Pi Subagent Routing Policy' table found in {path}"
-            )
-        return path, entries
-
-    checked: list[Path] = [
-        *project_rule_candidates(workdir),
-        global_pi_agents_path(),
-    ]
-    seen: set[Path] = set()
-    for candidate in checked:
-        resolved = candidate.resolve()
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if not candidate.is_file():
-            continue
-        entries = parse_routing_markdown(candidate.read_text(encoding="utf-8"))
-        if entries:
-            return resolved, entries
-
-    locations = "\n".join(f"  - {path}" for path in checked)
-    raise RoutingError(
-        "Could not find a 'Pi Subagent Routing Policy' table.\n"
-        f"Checked:\n{locations}\n"
-        "Install `pi-subagent-routing` to Pi via `gwyn tool` or pass "
-        "`--routing-file <path>`."
-    )
+def load_routing_table() -> tuple[Path, list[RouteEntry]]:
+    path = ROUTING_POLICY_PATH
+    if not path.is_file():
+        raise RoutingError(f"Bundled routing policy not found: {path}")
+    entries = parse_routing_markdown(path.read_text(encoding="utf-8"))
+    if not entries:
+        raise RoutingError(
+            f"No valid 'Pi Subagent Routing Policy' table found in {path}"
+        )
+    return path, entries
 
 
 def select_tools_and_prompt(entry: RouteEntry) -> tuple[str | None, str]:
@@ -349,13 +303,13 @@ def format_role_table(source: Path, entries: list[RouteEntry]) -> str:
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
-            "Dispatch execution subagents to `pi -p` using the Pi Subagent "
-            "Routing Policy."
+            "Dispatch execution subagents to `pi -p` using the bundled Pi "
+            "Subagent Routing Policy."
         )
     )
     parser.add_argument(
         "--role",
-        help="Functional role from the Pi Subagent Routing Policy table.",
+        help="Functional role from references/routing-policy.md.",
     )
     parser.add_argument(
         "--workdir",
@@ -368,18 +322,17 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="Path to a prompt file, or '-' to read the prompt from stdin.",
     )
     parser.add_argument(
-        "--routing-file",
-        help="Explicit path to a markdown file containing the routing table.",
-    )
-    parser.add_argument(
         "--force",
         action="store_true",
-        help="Allow dispatching host-native roles (e.g., Analyst, Reviewers).",
+        help=(
+            "Allow dispatching host-native roles "
+            "(e.g., Complex Implementer, Debugger, Analyst, Reviewers)."
+        ),
     )
     parser.add_argument(
         "--list-roles",
         action="store_true",
-        help="Print the resolved routing table and exit.",
+        help="Print the bundled routing table and exit.",
     )
     parser.add_argument(
         "--dry-run",
@@ -389,13 +342,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def resolve_workdir(raw_workdir: str | None, required: bool) -> Path:
+def resolve_workdir(raw_workdir: str | None) -> Path:
     if not raw_workdir:
-        if required:
-            raise RoutingError(
-                "--workdir is required when dispatching or dry-running."
-            )
-        return Path.cwd().resolve()
+        raise RoutingError(
+            "--workdir is required when dispatching or dry-running."
+        )
     path = Path(raw_workdir).expanduser().resolve()
     if not path.is_dir():
         raise RoutingError(
@@ -407,11 +358,11 @@ def resolve_workdir(raw_workdir: str | None, required: bool) -> Path:
 def main(argv: list[str]) -> int:
     args = parse_args(argv)
     try:
-        workdir = resolve_workdir(args.workdir, required=not args.list_roles)
-        source, entries = load_routing_table(args.routing_file, workdir)
+        source, entries = load_routing_table()
         if args.list_roles:
             print(format_role_table(source, entries))
             return 0
+        workdir = resolve_workdir(args.workdir)
         if not args.role:
             raise RoutingError("--role is required unless --list-roles is set.")
         entry = resolve_role(entries, args.role, force=args.force)
@@ -423,11 +374,10 @@ def main(argv: list[str]) -> int:
 
     pi_bin = shutil.which("pi")
     if args.dry_run:
+        target = "pi-cli" if entry.is_cli_role else "host-native (forced)"
         print(f"routing_source: {source}")
         print(f"role: {entry.role}")
-        print(
-            f"target: {'pi-cli' if entry.is_cli_role else 'host-native (forced)'}"
-        )
+        print(f"target: {target}")
         print(f"workdir: {workdir}")
         print(f"pi_bin: {pi_bin or 'NOT FOUND'}")
         print(f"command: {shlex.join(command)}")

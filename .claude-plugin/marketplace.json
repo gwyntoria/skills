@@ -21,7 +21,7 @@
         "./skills/work/maintain-changelog",
         "./skills/work/scan-codebase",
         "./skills/work/check-format",
-        "./skills/work/delegate-pi"
+        "./skills/work/pi-subagent-routing"
       ]
     },
     {

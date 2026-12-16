@@ -1,6 +1,6 @@
 # Pi Subagent Routing Policy
 
-Applies when running in Pi (`pi-subagents`) to delegate subagent tasks across configured `deepseek` and `openai` models.
+Authoritative role routing table and policies for Pi (`pi-subagents`) and for non-Pi host adapters dispatching execution subagents to `pi`.
 
 ## Routing Table
 
@@ -30,7 +30,9 @@ Classify each delegated task into one role before dispatching:
 - **Standards Reviewer**: Read-only review against repository coding standards, conventions, and maintainability rules.
 - **Spec Reviewer**: Read-only verification that the implementation satisfies requirements, edge cases, and acceptance criteria.
 
-## Dispatch Policy
+## Pi Native Dispatch Policy
+
+When running in Pi (`pi-subagents`):
 
 1. Resolve the task's functional role from the routing table and dispatch through `pi-subagents` (`subagent` / workflow tools).
 2. Explicitly pass the routed `agent`, `model` (`provider/model`), and `thinking` level on every delegation (if the active tool interface accepts thinking via a `provider/model:thinking` suffix instead of a separate `thinking` field, encode the routed level there). Do not rely on implicit defaults for listed roles.
