@@ -310,6 +310,7 @@ run_tool_updates() {
     local PROGRESS_ENABLED=0 PROGRESS_ROWS=0 PROGRESS_COLS=0
     local TASK_CURRENT TASK_TOTAL
     local -a RESULTS=() AGENT_RESULTS=()
+    local SKILL_SUMMARY=''
 
     if [ -z "$version" ] && [ -n "$SCRIPT_SOURCE" ] && script_path="$(resolve_script_path "$SCRIPT_SOURCE")"; then
         version_file="${script_path%/*}/gwyn-tool/version.yaml"
@@ -698,11 +699,40 @@ run_agents() {
     draw_progress "$TASK_CURRENT" "$TASK_TOTAL" Agents "$group_status"
 }
 
-# 外层固定三个任务；Agent 明细独立于外层计数。
+# 只比较 skills CLI 写入的更新时间，保留更新命令的终端交互。
+skill_updates() {
+    command -v node >/dev/null 2>&1 || return 1
+    node -e '
+        const fs = require("fs");
+        const dir = process.env.XDG_STATE_HOME
+            ? process.env.XDG_STATE_HOME + "/skills"
+            : require("os").homedir() + "/.agents";
+        const {skills} = JSON.parse(fs.readFileSync(dir + "/.skill-lock.json", "utf8"));
+        const times = Object.fromEntries(Object.entries(skills).map(([name, entry]) => {
+            if (!entry.updatedAt) process.exit(1);
+            return [name, entry.updatedAt];
+        }));
+        if (process.argv[1] === "snapshot") {
+            console.log(JSON.stringify(times));
+        } else {
+            const before = JSON.parse(fs.readFileSync(0, "utf8"));
+            const changed = Object.keys(times).filter(name => times[name] !== before[name]).sort();
+            console.log(`  Updated: ${changed.length}`);
+            for (const name of changed) console.log(`  ${name}`);
+        }
+    ' "$1" 2>/dev/null
+}
+
+# 外层固定三个任务，明细独立于外层计数。
 run_tasks() {
     TASK_CURRENT=0
     TASK_TOTAL=3
+    local before
+    before=$(skill_updates snapshot) || before=''
     run_update Skills npx npx skills update -g -y
+    if [[ ${RESULTS[0]} != skip$'\t'* ]]; then
+        SKILL_SUMMARY=$(skill_updates diff <<<"$before") || SKILL_SUMMARY='  Update details unavailable'
+    fi
     run_agents
     run_update 'Homebrew Packages' brew brew upgrade --no-ask
 }
@@ -761,6 +791,10 @@ report_results() {
     if [ "${#skipped_items[@]}" -gt 0 ]; then
         printf '\nSkipped updates:\n'
         printf '%s\n' "${skipped_items[@]}"
+    fi
+
+    if [ -n "$SKILL_SUMMARY" ]; then
+        printf '\nSkill results:\n%s\n' "$SKILL_SUMMARY"
     fi
 
     if [ "${#AGENT_RESULTS[@]}" -gt 0 ]; then
