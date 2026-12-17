@@ -1,6 +1,6 @@
 interface:
   display_name: "王烁"
-  short_description: "Analyze complex issues and write with Wang Shuo's methods"
-  default_prompt: "Use $wangshuo to analyze this question or write from evidence, incentives, uncertainty, and second-order effects."
+  short_description: "借鉴王烁的分析方法，解释反常现象、检验论证、推演选择的后果"
+  default_prompt: "用 $wangshuo 分析这个问题。现有解释还有哪一点说不通？什么证据会改变判断？如果需要做选择，请推演各方接下来会怎么做。"
 policy:
   allow_implicit_invocation: false
