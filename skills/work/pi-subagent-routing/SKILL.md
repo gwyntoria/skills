@@ -1,27 +1,29 @@
 ---
 name: pi-subagent-routing
 description: >
-  Role-based subagent routing policy across deepseek and openai models.
-  When running in Pi, always apply this skill for subagent delegations using
-  native pi-subagents. When running in non-Pi host agents (such as Codex,
+  In Pi, route subagents by role only after the user, applicable instructions,
+  or another active skill has authorized delegation. This skill never authorizes
+  delegation. When running in non-Pi host agents (such as Codex,
   Antigravity, or Claude Code), use only when explicitly asked to delegate
   subagents or implementation execution to Pi via the local pi CLI.
 ---
 
 # Pi Subagent Routing
 
-Single-source-of-truth subagent routing for both Pi (`pi-subagents`) and non-Pi host agents delegating execution work to `pi`.
-
-Read [references/routing-policy.md](references/routing-policy.md) for the authoritative routing table, role selection criteria, escalation policy, and shared constraints. Never hardcode or guess provider, model, or thinking values outside that file.
+Use [references/routing-policy.md](references/routing-policy.md) as the sole source of provider, model, and thinking values once delegation is authorized.
 
 ## Mode 1: Running in Pi (`pi-subagents`)
 
-Apply automatically for every subagent delegation in Pi:
+Work directly by default. Before reading the routing table or enabling subagent tools, check authorization for the current step. If the user forbids delegation, skip routing even when another skill requires it.
 
-1. Classify the task into one of the roles defined in [references/routing-policy.md](references/routing-policy.md) (`Explorer`, `Analyst`, `Implementer`, `Fixer`, `Complex Implementer`, `Debugger`, `Merger`, `Standards Reviewer`, `Spec Reviewer`).
-2. Follow the **Pi Native Dispatch Policy** in [references/routing-policy.md](references/routing-policy.md) using `pi-subagents` directly for all listed roles.
-3. For unknown roles not in the table, inherit the parent session's model and thinking level.
-4. Do not invoke `scripts/dispatch-pi.py` from inside Pi.
+Route only when one of these applies:
+
+- The user explicitly requests delegation or applicable user/project instructions explicitly authorize it.
+- Another active skill requires subagents for this step and any stated conditions are met. Apply the same rule to explicitly invoked and automatically matched skills. A suggestion or description of available capabilities is insufficient.
+
+Otherwise continue directly. Loading this skill, matching a role, task complexity, and potential parallel speedups grant no authority to delegate.
+
+For authorized steps, read [references/routing-policy.md](references/routing-policy.md), select the role, and follow **Pi Native Dispatch Policy** using `pi-subagents`. Stay within the authorized tasks and worker count, including on re-dispatch. Never invoke `scripts/dispatch-pi.py` inside Pi.
 
 ## Mode 2: Running in Non-Pi Hosts (Codex, Antigravity, Claude Code)
 

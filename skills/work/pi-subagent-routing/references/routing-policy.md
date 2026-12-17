@@ -18,7 +18,7 @@ Authoritative role routing table and policies for Pi (`pi-subagents`) and for no
 
 ## Role Selection
 
-Classify each delegated task into one role before dispatching:
+Classify only tasks already authorized for delegation. A role match does not authorize dispatch:
 
 - **Explorer**: Fast, read-only codebase reconnaissance, file discovery, symbol lookup, and raw context gathering for downstream tasks.
 - **Analyst**: Read-only deep analysis where the explanation itself is the deliverable—architectural walkthroughs, complex business logic and network/API sequence flows, Mermaid diagrams (e.g., `how`), and delegated design-rationale or git-history investigations (e.g., `why`).
@@ -32,7 +32,7 @@ Classify each delegated task into one role before dispatching:
 
 ## Pi Native Dispatch Policy
 
-When running in Pi (`pi-subagents`):
+Apply only to steps authorized under [Mode 1 in SKILL.md](../SKILL.md#mode-1-running-in-pi-pi-subagents). Otherwise work directly.
 
 1. Resolve the task's functional role from the routing table and dispatch through `pi-subagents` (`subagent` / workflow tools).
 2. Explicitly pass the routed `agent`, `model` (`provider/model`), and `thinking` level on every delegation (if the active tool interface accepts thinking via a `provider/model:thinking` suffix instead of a separate `thinking` field, encode the routed level there). Do not rely on implicit defaults for listed roles.
@@ -43,7 +43,7 @@ When running in Pi (`pi-subagents`):
 ## Failure and Escalation
 
 - **No silent fallback**: If a routed provider or model fails (missing config, auth error, rate limit, or unavailable model), stop and report the failure instead of silently switching models or execution methods.
-- **Explicit role escalation**: If a task routed to `Implementer` or `Fixer` hits unexpected cross-module complexity or fails repeatedly, the parent agent may explicitly reclassify the task as `Complex Implementer` or `Debugger` and re-dispatch under the new role's routing entry. Note the reclassification in the orchestration trail.
+- **Explicit role escalation**: If a task routed to `Implementer` or `Fixer` hits unexpected cross-module complexity or fails repeatedly, the parent agent may explicitly reclassify the task as `Complex Implementer` or `Debugger` and re-dispatch under the new role's routing entry. In Pi, reclassification does not extend the original delegation authorization. Note the reclassification in the orchestration trail.
 
 ## Constraints
 
