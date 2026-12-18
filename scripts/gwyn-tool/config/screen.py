@@ -59,6 +59,7 @@ HOME_ITEMS = (
     ("\U000f0b8a  Rule", "Install, remove or list rules"),
     ("\U000f0493  Agent", "Install, clean up, uninstall or list agents"),
     ("\U000f06a9  Statusline", "Install or uninstall agent statuslines"),
+    ("\U000f03e9  Pet", "Install or uninstall Codex pets"),
     ("\U000f081c  Exit", "Return to the shell"),
 )
 
