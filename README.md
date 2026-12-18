@@ -153,7 +153,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
   </tr>
 </table>
 
-`gwyn tool` 用于管理我个人常用的 Skills、Rules 和 Agent。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
+`gwyn tool` 用于管理我个人常用的 Skills、Rules、Agent 和 [Codex Pets](pets/)。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
 
 用以下命令将脚本安装到 `~/.local/bin/gwyn`：
 

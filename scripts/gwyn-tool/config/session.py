@@ -15,6 +15,7 @@ from content.manifest import load_catalog_manifest
 from agents.statusline_settings import BUNDLED_STATUSLINES, PI_POWERLINE_PACKAGE
 
 from .hubs import ContentDeck, AgentWorkbench
+from .pet_ui import manage_pets
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
@@ -131,6 +132,7 @@ class Session:
             lambda: self.content("Rule"),
             self.agent,
             self.statusline,
+            lambda: manage_pets(self),
         )
         while True:
             try:

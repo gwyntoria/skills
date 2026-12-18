@@ -845,6 +845,20 @@ main() {
             script_path="$(resolve_script_path "$SCRIPT_SOURCE")" || return 1
             MODULE_ENTRY="${script_path%/*}/gwyn-tool/main.py"
         fi
+        local checkout origin answer
+        if [ ! -f "$MODULE_ENTRY" ] && checkout=$(git rev-parse --show-toplevel 2>/dev/null) &&
+            [ -f "$checkout/scripts/gwyn-tool/main.py" ] &&
+            origin=$(git config --get remote.origin.url 2>/dev/null); then
+            case "${origin%.git}" in
+            https://github.com/gwyntoria/skills|git@github.com:gwyntoria/skills|ssh://git@github.com/gwyntoria/skills)
+                # A remote URL alone does not make code in the working tree trusted.
+                printf 'Run local tool code from %q? [y/N] ' "$checkout" >&2
+                read -r answer <&"$input_fd" || return 1
+                [[ "$answer" == [yY] ]] || return 0
+                MODULE_ENTRY="$checkout/scripts/gwyn-tool/main.py"
+                ;;
+            esac
+        fi
         if [ -f "$MODULE_ENTRY" ]; then
             exec python3 -B "$MODULE_ENTRY" local "$SOURCE_ARCHIVE_URL" <&"$input_fd"
         fi
