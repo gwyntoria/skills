@@ -565,16 +565,16 @@ for name, scope in entries:
 run_claude_plugins() {
     local executable="$1" help plugins entries plugin scope rc
     if [ -z "$executable" ]; then
-        AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"Claude unavailable in current PATH")
+        # AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"Claude unavailable in current PATH")
         AGENT_RESULTS+=("skip"$'\t'"Claude Plugins"$'\t'"Claude unavailable in current PATH")
         return
     fi
-    help=$("$executable" plugin marketplace update --help 2>/dev/null) || help=
-    if [[ "$help" = *'marketplace update'* ]]; then
-        run_update 'Claude Plugin Marketplace' "$executable" "$executable" plugin marketplace update
-    else
-        AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"installed Claude lacks marketplace update")
-    fi
+    # help=$("$executable" plugin marketplace update --help 2>/dev/null) || help=
+    # if [[ "$help" = *'marketplace update'* ]]; then
+    #     run_update 'Claude Plugin Marketplace' "$executable" "$executable" plugin marketplace update
+    # else
+    #     AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"installed Claude lacks marketplace update")
+    # fi
     help=$("$executable" plugin list --help 2>/dev/null) || help=
     if [[ "$help" != *--json* ]] || ! require_python "Claude plugin updates"; then
         AGENT_RESULTS+=("skip"$'\t'"Claude Plugins"$'\t'"requires plugin list --json and Python 3.10+")
@@ -652,7 +652,7 @@ run_agents() {
         if [ -n "${reasons[$i]}" ]; then
             AGENT_RESULTS+=("skip"$'\t'"${names[$i]}"$'\t'"${reasons[$i]}")
             case "${commands[$i]}" in
-            codex) AGENT_RESULTS+=("skip"$'\t'"Codex Plugin Marketplace"$'\t'"${reasons[$i]}") ;;
+            # codex) AGENT_RESULTS+=("skip"$'\t'"Codex Plugin Marketplace"$'\t'"${reasons[$i]}") ;;
             claude) run_claude_plugins "${paths[$i]}" ;;
             pi) run_pi_extensions "${paths[$i]}" ;;
             esac
@@ -662,7 +662,7 @@ run_agents() {
         case "${commands[$i]}" in
         codex)
             run_update Codex "$executable" "$executable" update
-            run_update 'Codex Plugin Marketplace' "$executable" "$executable" plugin marketplace upgrade
+            # run_update 'Codex Plugin Marketplace' "$executable" "$executable" plugin marketplace upgrade
             ;;
         claude)
             run_update 'Claude Code' "$executable" "$executable" update
