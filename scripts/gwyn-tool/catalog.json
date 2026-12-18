@@ -76,7 +76,7 @@
       {
         "repository": "anthropics/skills",
         "kind": "github_archive",
-        "defaults": ["frontend-design"]
+        "defaults": ["frontend-design", "doc-coauthoring"]
       }
     ]
   },
