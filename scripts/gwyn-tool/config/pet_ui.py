@@ -14,8 +14,11 @@ from .screen import Back
 
 def manage_pets(session):
     screen = session.screen
+    choice = 0
     while True:
-        choice = screen.choose("Codex Pets", ["Install", "Uninstall", "Back"])
+        choice = screen.choose(
+            "Codex Pets", ["Install", "Uninstall", "Back"], choice
+        )
         if choice == 2:
             return
         try:

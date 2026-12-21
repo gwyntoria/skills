@@ -397,11 +397,12 @@ class Screen:
         footer=None,
         continue_key=False,
         numbered=True,
+        allow_back=True,
     ):
         def draw():
             return lines() if callable(lines) else lines
 
-        cursor = min(cursor, len(draw()) - 1)
+        cursor = max(0, min(cursor, len(draw()) - 1))
         offset = 0
         digits = ""
         while True:
@@ -427,7 +428,7 @@ class Screen:
                 number_width=len(str(len(labels))) + 2 if numbered else 0,
             )
             key = self.key()
-            self.navigate(key)
+            self.navigate(key, allow_back=allow_back)
             key, cursor, digits = self.numbered_key(key, cursor, digits, labels)
             cursor = self.move(key, cursor, len(labels))
             if key == ord("c") and continue_key:
@@ -477,8 +478,8 @@ class Screen:
         return key, cursor, ""
 
     @staticmethod
-    def navigate(key):
-        if key in BACK:
+    def navigate(key, *, allow_back=True):
+        if key in BACK and allow_back:
             raise Back
         if key in QUIT:
             raise Quit
@@ -489,11 +490,15 @@ class Screen:
             return (cursor + (-1 if key == curses.KEY_UP else 1)) % length
         return {curses.KEY_HOME: 0, curses.KEY_END: length - 1}.get(key, cursor)
 
-    def home(self, version=None):
+    def home(self, version=None, default=0):
         title = f"Agent Config · v{version}" if version else "Agent Config"
-        return self.choose(title, HOME_ITEMS, numbered=False)
+        return self.choose(
+            title, HOME_ITEMS, default, numbered=False, allow_back=False
+        )
 
-    def choose(self, title, labels, default=0, *, numbered=True):
+    def choose(
+        self, title, labels, default=0, *, numbered=True, allow_back=True
+    ):
         if labels and isinstance(labels[0], tuple):
             width = max(sum(map(cells_for, label)) for label, _ in labels)
             labels = [
@@ -502,7 +507,9 @@ class Screen:
                 + paint("2", description)
                 for label, description in labels
             ]
-        return self.menu(title, labels, default, numbered=numbered)
+        return self.menu(
+            title, labels, default, numbered=numbered, allow_back=allow_back
+        )
 
     def multi(self, title, labels, selected, *, footer=None):
         def lines():

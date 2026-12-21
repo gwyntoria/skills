@@ -69,14 +69,18 @@ class Selection:
     def choose(self, screen, title, label=lambda _group, value: str(value)):
         group = None
         names = list(self.groups)
+        group_cursor = 0
         while True:
             choices = (
                 names + ["Continue"]
                 if group is None
                 else [*self.groups[group], "Back"]
             )
+            cursor = group_cursor if group is None else 0
             try:
-                picked = self.pick(screen, title, choices, group, label)
+                picked = self.pick(
+                    screen, title, choices, group, label, cursor=cursor
+                )
             except Back:
                 if group is None:
                     raise
@@ -84,9 +88,13 @@ class Selection:
                 continue
             if picked is None or (group is None and picked == len(names)):
                 return
-            group = choices[picked] if group is None else None
+            if group is None:
+                group_cursor = picked
+                group = choices[picked]
+            else:
+                group = None
 
-    def pick(self, screen, title, choices, group, label):
+    def pick(self, screen, title, choices, group, label, *, cursor=0):
         def keys(index):
             choice = choices[index]
             if group is None:
@@ -126,6 +134,7 @@ class Selection:
         return screen.menu(
             title + suffix,
             rows,
+            cursor,
             toggle=toggle,
             footer=footer,
             continue_key=True,

@@ -134,9 +134,10 @@ class Session:
             self.statusline,
             lambda: manage_pets(self),
         )
+        index = 0
         while True:
             try:
-                index = self.screen.home(self.version)
+                index = self.screen.home(self.version, index)
                 if index == len(actions):
                     break
                 actions[index]()
