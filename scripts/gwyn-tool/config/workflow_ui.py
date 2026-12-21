@@ -805,16 +805,16 @@ class ContentInstallWorkbench:
             resize_hint=f"Resize terminal to install {self.kind.lower()}s",
         )
 
-    def run(self):
+    def run(self) -> bool:
         while True:
             self._draw()
             key = self.screen.key()
             if key in QUIT:
                 raise Quit
             if key in BACK:
-                return
+                return False
             if self._handle_key(key):
-                return
+                return True
 
 
 class _InstallPlanScreen:
@@ -1650,16 +1650,27 @@ class RemovalRow:
     agents: tuple[str, ...]
     paths: tuple[str, ...]
     types: tuple[str, ...]
+    abs_paths: tuple[Path, ...] = ()
 
 
 class ContentRemovalWorkbench:
     """Three-pane Unified Workbench for scoped Skill and Rule removal."""
 
-    def __init__(self, session, kind: str, *, initial_scope: str = "global"):
+    def __init__(
+        self,
+        session,
+        kind: str,
+        *,
+        initial_scope: str = "global",
+        preselected_paths: set[Path] | None = None,
+    ):
         self.session = session
         self.screen = session.screen
         self.kind = kind  # "Skill" | "Rule"
         self.scope = initial_scope
+        self.preselected_paths: set[Path] = {
+            Path(os.path.abspath(p)) for p in (preselected_paths or ())
+        }
 
         self.pane = 1  # 0=locations, 1=installed items, 2=blast radius
         self.loc_cursor = 0
@@ -1676,7 +1687,7 @@ class ContentRemovalWorkbench:
         self.scan_error: str = ""
 
         self._reset_locations()
-        self._rescan()
+        self._rescan(apply_preselected=True)
 
     def _location_defs(self) -> list[tuple[str, str]]:
         if self.kind == "Rule" and self.scope == "project":
@@ -1699,7 +1710,7 @@ class ContentRemovalWorkbench:
         self.active_locations = {k for k, _ in self._location_defs()}
         self.loc_cursor = 0
 
-    def _rescan(self):
+    def _rescan(self, *, apply_preselected: bool = False):
         self.selected_row_ids.clear()
         self.rows = []
         self.warnings = []
@@ -1736,6 +1747,8 @@ class ContentRemovalWorkbench:
             self.scan_error = str(error)
             self.warnings = warnings.getvalue().splitlines()
             self.event = paint("1;31", f"Scan error: {truncate_plain(self.scan_error, 60)}")
+            if apply_preselected:
+                self.preselected_paths.clear()
             return
 
         self.warnings = warnings.getvalue().splitlines()
@@ -1745,6 +1758,7 @@ class ContentRemovalWorkbench:
             for entry in entries:
                 if entry["kind"] != "rules":
                     continue
+                full_path = self.inventory.full(entry["relative"])
                 built.append(
                     RemovalRow(
                         row_id=str(entry["id"]),
@@ -1752,8 +1766,9 @@ class ContentRemovalWorkbench:
                         name=str(entry["name"]),
                         group=REMOVAL_AGENTS.get(entry["agent"], entry["agent"]),
                         agents=(entry["agent"],),
-                        paths=(short_path(self.inventory.full(entry["relative"])),),
+                        paths=(short_path(full_path),),
                         types=(entry["type"],),
+                        abs_paths=(full_path,),
                     )
                 )
         else:
@@ -1761,6 +1776,9 @@ class ContentRemovalWorkbench:
             if self.scope == "global":
                 for name, group, members in skill_groups(skills):
                     ids = tuple(e["id"] for e in members)
+                    full_paths = tuple(
+                        self.inventory.full(e["relative"]) for e in members
+                    )
                     built.append(
                         RemovalRow(
                             row_id=",".join(str(i) for i in ids),
@@ -1768,15 +1786,14 @@ class ContentRemovalWorkbench:
                             name=str(name),
                             group=str(group),
                             agents=tuple(e["agent"] for e in members),
-                            paths=tuple(
-                                short_path(self.inventory.full(e["relative"]))
-                                for e in members
-                            ),
+                            paths=tuple(short_path(p) for p in full_paths),
                             types=tuple(e["type"] for e in members),
+                            abs_paths=full_paths,
                         )
                     )
             else:
                 for entry in skills:
+                    full_path = self.inventory.full(entry["relative"])
                     built.append(
                         RemovalRow(
                             row_id=str(entry["id"]),
@@ -1784,11 +1801,42 @@ class ContentRemovalWorkbench:
                             name=str(entry["name"]),
                             group=str(entry["group"]),
                             agents=(entry["agent"],),
-                            paths=(short_path(self.inventory.full(entry["relative"])),),
+                            paths=(short_path(full_path),),
                             types=(entry["type"],),
+                            abs_paths=(full_path,),
                         )
                     )
         self.rows = built
+        if apply_preselected and self.preselected_paths:
+            requested = set(self.preselected_paths)
+            matched_paths: set[Path] = set()
+            first_match: int | None = None
+            for idx, row in enumerate(self.rows):
+                overlap = requested & set(row.abs_paths)
+                if overlap:
+                    self.selected_row_ids.add(row.row_id)
+                    matched_paths.update(overlap)
+                    if first_match is None:
+                        first_match = idx
+            if first_match is not None:
+                self.item_cursor = first_match
+            unmatched = len(requested - matched_paths)
+            if not self.selected_row_ids:
+                self.event = paint(
+                    "1;33",
+                    "Selected item(s) could not be matched in removable targets.",
+                )
+            elif unmatched:
+                self.event = paint(
+                    "1;33",
+                    f"Preselected {len(self.selected_row_ids)} item(s); {unmatched} path(s) outside removal scan.",
+                )
+            else:
+                self.event = paint(
+                    "36",
+                    f"Preselected {len(self.selected_row_ids)} item(s) for removal.",
+                )
+            self.preselected_paths.clear()
         self.item_cursor = max(0, min(self.item_cursor, max(0, len(self.rows) - 1)))
 
     def _selected_entries(self) -> list[dict]:
@@ -2111,16 +2159,16 @@ class ContentRemovalWorkbench:
             resize_hint=f"Resize terminal to remove {self.kind.lower()}s",
         )
 
-    def run(self):
+    def run(self) -> bool:
         while True:
             self._draw()
             key = self.screen.key()
             if key in QUIT:
                 raise Quit
             if key in BACK:
-                return
+                return False
             if self._handle_key(key):
-                return
+                return True
 
 
 # ──────────────────────────────────────────────────────────────────────────────

@@ -6,6 +6,7 @@ import os
 import curses
 from io import StringIO
 from pathlib import Path
+from collections.abc import Callable
 from contextlib import redirect_stderr
 from dataclasses import field, dataclass
 
@@ -22,6 +23,7 @@ from content.paths import (
 from .screen import (
     BACK,
     QUIT,
+    ENTER,
     TITLE_BURGUNDY,
     COMPACT_WORDMARK,
     Quit,
@@ -342,6 +344,21 @@ def _scope_pill(scope: str) -> str:
     return f"{paint('2', 'Global')} / {paint('1;96', '[Project]')}"
 
 
+def _abs_path(path: Path) -> Path:
+    return Path(os.path.abspath(path))
+
+
+def _skill_item_removable(item: LocalItem, root: Path, scope: str) -> bool:
+    allowed = {"shared", "claude", "agy"} if scope == "global" else {"shared", "claude"}
+    if item.location_key not in allowed or item.is_builtin or item.real_path is None:
+        return False
+    if item.location_key == "agy" and _abs_path(item.real_path) == _abs_path(
+        root / SKILL_DIRECTORIES["agy"]
+    ):
+        return False
+    return True
+
+
 def _window_slice(total: int, cursor: int, limit: int) -> tuple[int, int]:
     if total <= limit or limit <= 0:
         return 0, total
@@ -415,17 +432,31 @@ def _draw_viewport_frame(
 class SkillLocalMatrix:
     """Coverage Matrix view for Skill / List / Local (deduplicated Skill × Agent grid)."""
 
-    def __init__(self, screen, home: Path, project: Path, *, scope: str = "global"):
+    def __init__(
+        self,
+        screen,
+        home: Path,
+        project: Path,
+        *,
+        scope: str = "global",
+        on_remove: Callable[[str, set[Path]], bool] | None = None,
+    ):
         self.screen = screen
         self.home = home
         self.project = project
         self.scope = scope
+        self.on_remove = on_remove
         self.cursor = 0
         self.source_index = 0
         self.show_builtins = False
         self.buckets: list[LocalBucket] = []
+        self.queued: set[str] = set()
         self.last_event: str | None = None
         self.refresh(auto_builtins=True)
+
+    @property
+    def _scope_root(self) -> Path:
+        return self.home if self.scope == "global" else self.project
 
     @property
     def builtin_count(self) -> int:
@@ -440,8 +471,41 @@ class SkillLocalMatrix:
     def user_count(self) -> int:
         return sum(bucket.user_count for bucket in self.buckets)
 
+    def _removable_paths_by_name(self) -> dict[str, set[Path]]:
+        root = self._scope_root
+        by_name: dict[str, set[Path]] = {}
+        for bucket in self.buckets:
+            for item in bucket.items:
+                if _skill_item_removable(item, root, self.scope) and item.real_path is not None:
+                    by_name.setdefault(item.name, set()).add(_abs_path(item.real_path))
+        return by_name
+
+    def _row_removable_paths(self, row: MatrixRow) -> set[Path]:
+        root = self._scope_root
+        return {
+            _abs_path(item.real_path)
+            for item in row.by_location.values()
+            if _skill_item_removable(item, root, self.scope) and item.real_path is not None
+        }
+
+    def _unremovable_reason(self, row: MatrixRow) -> str:
+        if row.is_builtin:
+            return "Built-in skills cannot be removed."
+        root = self._scope_root
+        agy_dir = _abs_path(root / SKILL_DIRECTORIES["agy"])
+        non_builtin = [it for it in row.by_location.values() if not it.is_builtin]
+        if non_builtin and all(
+            it.location_key == "agy"
+            and it.real_path is not None
+            and _abs_path(it.real_path) == agy_dir
+            for it in non_builtin
+        ):
+            return "Antigravity skills directory symlink is retained and cannot be removed here."
+        return "Only Codex/Pi-local entries exist; outside managed removal locations."
+
     def refresh(self, *, auto_builtins: bool = False, announce: bool = False):
         self.buckets = scan_local_skills(self.home, self.project, self.scope)
+        self.queued &= set(self._removable_paths_by_name())
         if auto_builtins:
             self.show_builtins = self.user_count == 0 and self.builtin_count > 0
         if announce:
@@ -574,7 +638,12 @@ class SkillLocalMatrix:
             f"{paint('1;32', '●')} File  {paint('36', '↪')} Link  "
             f"{paint('35', '◇')} Built-in  {paint('1;31', '✕')} Broken  {paint('2', '·')} None"
         )
-        top_left = f"{paint('1', f'{len(rows)} unique')}  {src_pill}{bi_txt}"
+        q_pill = (
+            f"  {paint('1;97;41', f' Marked: {len(self.queued)} ')}"
+            if self.queued
+            else ""
+        )
+        top_left = f"{paint('1', f'{len(rows)} unique')}  {src_pill}{bi_txt}{q_pill}"
         if visible_width(top_left) + visible_width(legend) + 3 <= width:
             gap = width - visible_width(top_left) - visible_width(legend)
             top_bar = top_left + (" " * gap) + legend
@@ -637,12 +706,14 @@ class SkillLocalMatrix:
         for idx in range(start, end):
             row = rows[idx]
             is_cur = idx == self.cursor
+            marked = row.name in self.queued
             mark = paint("1;96", "▸") if is_cur else " "
+            q_dot = paint("1;31", "-") if marked else " "
             name_color = (
-                "1;31"
-                if row.has_broken
-                else "1;96"
+                "1;96"
                 if is_cur
+                else "1;31"
+                if (marked or row.has_broken)
                 else "35"
                 if row.is_builtin
                 else "1"
@@ -662,7 +733,7 @@ class SkillLocalMatrix:
                 )
                 src_s = paint(src_color, truncate_plain(row.origin, w_src))
                 table_lines.append(
-                    f"{mark} "
+                    f"{mark}{q_dot}"
                     + pad_ansi(name_s, w_name)
                     + "  "
                     + pad_ansi(src_s, w_src)
@@ -670,7 +741,7 @@ class SkillLocalMatrix:
                     + cells
                 )
             else:
-                table_lines.append(f"{mark} {pad_ansi(name_s, w_name)}  {cells}")
+                table_lines.append(f"{mark}{q_dot}{pad_ansi(name_s, w_name)}  {cells}")
 
         totals = "".join(
             f"{sum(1 for r in rows if b.key in r.by_location):^5}"
@@ -707,17 +778,72 @@ class SkillLocalMatrix:
             self.scope = "project" if self.scope == "global" else "global"
             self.source_index = 0
             self.cursor = 0
+            cleared = len(self.queued)
+            self.queued.clear()
             target = self.home if self.scope == "global" else self.project
+            cleared_note = f" (cleared {cleared} marked)" if cleared else ""
             self.last_event = paint(
-                "36", f"Scope: {self.scope.title()} ({short_path(target)})."
+                "36",
+                f"Scope: {self.scope.title()} ({short_path(target)}){cleared_note}.",
             )
             self.refresh(auto_builtins=True)
             return True
         if key in (ord("r"), ord("R")):
             self.refresh(announce=True)
             return True
+        if key in ENTER and self.queued and self.on_remove is not None:
+            removable_map = self._removable_paths_by_name()
+            paths: set[Path] = set()
+            for name in self.queued:
+                paths.update(removable_map.get(name, ()))
+            if not paths:
+                self.queued.clear()
+                self.last_event = paint(
+                    "1;33", "Marked skills are no longer removable."
+                )
+                return True
+            removed = bool(self.on_remove(self.scope, paths))
+            if removed:
+                self.queued.clear()
+            self.refresh()
+            self.last_event = (
+                paint("36", "Removal completed; refreshed local inventory.")
+                if removed
+                else paint("2", "Returned from Remove; refreshed local inventory.")
+            )
+            return True
         if not rows:
             return False
+        self.cursor = max(0, min(self.cursor, len(rows) - 1))
+        if key == ord(" "):
+            focused = rows[self.cursor]
+            if focused.name in self.queued:
+                self.queued.remove(focused.name)
+                self.last_event = paint("2", f"Unmarked {focused.name}.")
+            elif self._row_removable_paths(focused):
+                self.queued.add(focused.name)
+                self.last_event = paint("33", f"Marked {focused.name} for removal.")
+            else:
+                self.last_event = paint("1;33", self._unremovable_reason(focused))
+            return True
+        if key in ENTER:
+            if self.on_remove is None:
+                return False
+            focused = rows[self.cursor]
+            paths = self._row_removable_paths(focused)
+            if not paths:
+                self.last_event = paint("1;33", self._unremovable_reason(focused))
+                return True
+            removed = bool(self.on_remove(self.scope, paths))
+            if removed:
+                self.queued.clear()
+            self.refresh()
+            self.last_event = (
+                paint("36", "Removal completed; refreshed local inventory.")
+                if removed
+                else paint("2", "Returned from Remove; refreshed local inventory.")
+            )
+            return True
         if key in (curses.KEY_UP, ord("k")):
             self.cursor = (self.cursor - 1) % len(rows)
             return True
@@ -740,9 +866,14 @@ class SkillLocalMatrix:
 
     def _draw(self):
         title = f"Skill / List / Local  ·  {_scope_pill(self.scope)}"
+        action_hint = (
+            "Space Mark  │  Enter Remove  │  "
+            if self.on_remove is not None
+            else ""
+        )
         footer = (
-            "↑↓ Row  │  ←→/Tab/f Source  │  i Built-ins  │  "
-            "g Scope  │  r Refresh  │  Esc Back  │  q Exit"
+            f"↑↓ Row  │  ←→/Tab/f Source  │  {action_hint}"
+            "i Built-ins  │  g Scope  │  r Refresh  │  Esc Back  │  q Exit"
         )
         _draw_viewport_frame(
             self.screen,
@@ -767,21 +898,44 @@ class SkillLocalMatrix:
 class RuleLocalExplorer:
     """Split Explorer view for Rule / List / Local (Location Rail + Grouped List + Live Inspector)."""
 
-    def __init__(self, screen, home: Path, project: Path, *, scope: str = "global"):
+    def __init__(
+        self,
+        screen,
+        home: Path,
+        project: Path,
+        *,
+        scope: str = "global",
+        on_remove: Callable[[str, set[Path]], bool] | None = None,
+    ):
         self.screen = screen
         self.home = home
         self.project = project
         self.scope = scope
+        self.on_remove = on_remove
         self.tab_index = 0
         self.cursor = 0
         self.buckets: list[LocalBucket] = []
+        self.queued: set[Path] = set()
         self.preview_cache: dict[Path, RulePreview] = {}
         self.last_event: str | None = None
         self.refresh()
 
+    @staticmethod
+    def _item_path(item: LocalItem) -> Path | None:
+        return _abs_path(item.real_path) if item.real_path is not None else None
+
+    def _all_item_paths(self) -> set[Path]:
+        return {
+            _abs_path(item.real_path)
+            for bucket in self.buckets
+            for item in bucket.items
+            if item.real_path is not None
+        }
+
     def refresh(self, *, announce: bool = False):
         self.preview_cache.clear()
         self.buckets = scan_local_rules(self.home, self.project, self.scope)
+        self.queued &= self._all_item_paths()
         if announce:
             self.last_event = paint("36", "Refreshed local rule inventory.")
 
@@ -823,12 +977,18 @@ class RuleLocalExplorer:
     def _render_top_bar(self, width: int) -> str:
         tabs = self._tabs()
         self.tab_index = max(0, min(self.tab_index, len(tabs) - 1))
+        q_pill = (
+            f"  {paint('1;97;41', f' Marked: {len(self.queued)} ')}"
+            if self.queued
+            else ""
+        )
         if len(tabs) == 1:
             only = self.buckets[0]
+            q_w = visible_width(q_pill)
             return (
                 f"{paint('1;36', only.label)}  "
-                f"{paint('2', truncate_plain(only.path, max(10, width - len(only.label) - 10)))}  "
-                f"{paint('1', f'({only.count})')}"
+                f"{paint('2', truncate_plain(only.path, max(10, width - len(only.label) - 10 - q_w)))}  "
+                f"{paint('1', f'({only.count})')}{q_pill}"
             )
         compact = width < 84
         pills = []
@@ -847,7 +1007,7 @@ class RuleLocalExplorer:
                 pills.append(
                     f" {paint('2', f'{idx + 1}:')}{paint('1', shown)} {paint('2', str(cnt))} "
                 )
-        return " ".join(pills)
+        return " ".join(pills) + q_pill
 
     def render_body(self, width: int, height: int) -> list[str]:
         tabs = self._tabs()
@@ -917,19 +1077,26 @@ class RuleLocalExplorer:
                 item = payload
                 assert isinstance(item, LocalItem)
                 is_cur = row_idx == focused_row_idx
+                item_path = self._item_path(item)
+                marked = item_path is not None and item_path in self.queued
                 mark = paint("1;96", "▸") if is_cur else " "
+                q_dot = paint("1;31", "-") if marked else " "
                 glyph = _item_glyph(item)
                 loc_tag = (
                     f"[{LOCATION_INITIAL.get(item.location_key, '?')}]"
                     if active_key == "all"
                     else ""
                 )
-                name_max = max(8, left_w - 5 - (len(loc_tag) + 1 if loc_tag else 0))
+                name_max = max(8, left_w - 6 - (len(loc_tag) + 1 if loc_tag else 0))
                 short_name = truncate_plain(item.name, name_max)
                 styled_name = (
-                    paint("1;96", short_name) if is_cur else paint("1", short_name)
+                    paint("1;96", short_name)
+                    if is_cur
+                    else paint("1;31", short_name)
+                    if marked
+                    else paint("1", short_name)
                 )
-                line = f"{mark} {glyph} {styled_name}"
+                line = f"{mark}{q_dot} {glyph} {styled_name}"
                 if loc_tag:
                     pad_gap = max(1, left_w - visible_width(line) - len(loc_tag))
                     line = f"{line}{' ' * pad_gap}{paint('2', loc_tag)}"
@@ -1031,17 +1198,73 @@ class RuleLocalExplorer:
             self.scope = "project" if self.scope == "global" else "global"
             self.tab_index = 0
             self.cursor = 0
+            cleared = len(self.queued)
+            self.queued.clear()
             target = self.home if self.scope == "global" else self.project
+            cleared_note = f" (cleared {cleared} marked)" if cleared else ""
             self.last_event = paint(
-                "36", f"Scope: {self.scope.title()} ({short_path(target)})."
+                "36",
+                f"Scope: {self.scope.title()} ({short_path(target)}){cleared_note}.",
             )
             self.refresh()
             return True
         if key in (ord("r"), ord("R")):
             self.refresh(announce=True)
             return True
+        if key in ENTER and self.queued and self.on_remove is not None:
+            removed = bool(self.on_remove(self.scope, set(self.queued)))
+            if removed:
+                self.queued.clear()
+            self.refresh()
+            self.last_event = (
+                paint("36", "Removal completed; refreshed local inventory.")
+                if removed
+                else paint("2", "Returned from Remove; refreshed local inventory.")
+            )
+            return True
         if not selectable:
             return False
+        self.cursor = max(0, min(self.cursor, len(selectable) - 1))
+        if key == ord(" "):
+            focused = _rows[selectable[self.cursor]][1]
+            assert isinstance(focused, LocalItem)
+            item_path = self._item_path(focused)
+            if item_path is None:
+                self.last_event = paint("1;33", "Selected rule has no removable path.")
+                return True
+            if item_path in self.queued:
+                self.queued.remove(item_path)
+                self.last_event = paint(
+                    "2", f"Unmarked {focused.name} ({focused.location_label})."
+                )
+            else:
+                self.queued.add(item_path)
+                self.last_event = paint(
+                    "33",
+                    f"Marked {focused.name} ({focused.location_label}) for removal.",
+                )
+            return True
+        if key in ENTER:
+            if self.on_remove is None:
+                return False
+            focused = _rows[selectable[self.cursor]][1]
+            assert isinstance(focused, LocalItem)
+            item_path = self._item_path(focused)
+            if item_path is None:
+                self.last_event = paint(
+                    "1;33", "Selected rule has no removable path."
+                )
+                return True
+            removed = bool(self.on_remove(self.scope, {item_path}))
+            if removed:
+                self.queued.clear()
+            self.refresh()
+            self.last_event = (
+                paint("36", "Removal completed; refreshed local inventory.")
+                if removed
+                else paint("2", "Returned from Remove; refreshed local inventory.")
+            )
+            return True
         if key in (curses.KEY_UP, ord("k")):
             self.cursor = (self.cursor - 1) % len(selectable)
             return True
@@ -1065,8 +1288,13 @@ class RuleLocalExplorer:
     def _draw(self):
         title = f"Rule / List / Local  ·  {_scope_pill(self.scope)}"
         loc_hint = "←→/Tab/1-5 Location  │  " if len(self._tabs()) > 1 else ""
+        action_hint = (
+            "Space Mark  │  Enter Remove  │  "
+            if self.on_remove is not None
+            else ""
+        )
         footer = (
-            f"↑↓ Item  │  {loc_hint}"
+            f"↑↓ Item  │  {loc_hint}{action_hint}"
             "g Scope  │  r Refresh  │  Esc Back  │  q Exit"
         )
         _draw_viewport_frame(

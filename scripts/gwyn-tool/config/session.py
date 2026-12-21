@@ -445,13 +445,29 @@ class Session:
         ).run()
 
     def list_local_scope(self, kind, scope_name):
+        def open_remove(scope, paths):
+            return self.remove_content(
+                kind,
+                initial_scope=scope,
+                skip_scope=True,
+                preselected_paths=paths,
+            )
+
         if kind == "Skill":
             SkillLocalMatrix(
-                self.screen, self.home, self.project, scope=scope_name
+                self.screen,
+                self.home,
+                self.project,
+                scope=scope_name,
+                on_remove=open_remove,
             ).run()
             return
         RuleLocalExplorer(
-            self.screen, self.home, self.project, scope=scope_name
+            self.screen,
+            self.home,
+            self.project,
+            scope=scope_name,
+            on_remove=open_remove,
         ).run()
 
     def list_content(self, kind):
@@ -526,9 +542,19 @@ class Session:
     def list_remote(self, kind, *, scope="global"):
         RemoteBrowseMatrix(self, kind, scope=scope).run()
 
-    def remove_content(self, kind, *, initial_scope="global", skip_scope=False):
-        ContentRemovalWorkbench(
-            self, kind, initial_scope=initial_scope
+    def remove_content(
+        self,
+        kind,
+        *,
+        initial_scope="global",
+        skip_scope=False,
+        preselected_paths=None,
+    ):
+        return ContentRemovalWorkbench(
+            self,
+            kind,
+            initial_scope=initial_scope,
+            preselected_paths=preselected_paths,
         ).run()
 
 
