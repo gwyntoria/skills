@@ -9,8 +9,7 @@
           "how",
           "why",
           "check-format",
-          "maintain-changelog",
-          "pi-subagent-routing"
+          "maintain-changelog"
         ]
       },
       {
@@ -37,6 +36,7 @@
         "repository": "mattpocock/skills",
         "kind": "github_archive",
         "defaults": [
+          "ask-matt",
           "setup-matt-pocock-skills",
           "grill-with-docs",
           "to-spec",
