@@ -18,6 +18,44 @@ SOURCE_ARCHIVE_URL = (
 VERSION_PATH = Path(__file__).resolve().with_name("version.yaml")
 SECTION_LINE = re.compile(r"^([A-Za-z0-9_-]+)\s*:\s*$")
 PART_LINE = re.compile(r"^\s+(major|minor|patch)\s*:(.*)$")
+REP_CAPABILITY = re.compile(r"^\s*rep=")
+
+
+def build_no_rep_terminfo(curses_mod, work):
+    """Strip terminfo 'rep' for ncurses < 6.1, where %p1%c truncates wide chars."""
+    version = getattr(curses_mod, "ncurses_version", None)
+    term = os.environ.get("TERM", "")
+    if version is None or version >= (6, 1) or not term:
+        return None
+    try:
+        source = subprocess.check_output(
+            ["infocmp", "-1", "-x", "--", term],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = source.splitlines()
+    if not any(REP_CAPABILITY.match(line) for line in lines):
+        return None
+    patched = (
+        "\n".join(line for line in lines if not REP_CAPABILITY.match(line))
+        + "\n"
+    )
+    terminfo_dir = work / "terminfo"
+    terminfo_src = work / "terminfo.src"
+    try:
+        terminfo_dir.mkdir(exist_ok=True)
+        terminfo_src.write_text(patched, encoding="utf-8")
+        subprocess.run(
+            ["tic", "-x", "-o", str(terminfo_dir), str(terminfo_src)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return str(terminfo_dir)
 
 
 def load_version(path=VERSION_PATH, section="gwyn-tool"):
@@ -90,17 +128,39 @@ def start(mode, archive_url):
         return 2
     try:
         with TemporaryDirectory(prefix="gwyn-tool-") as work:
-            return curses.wrapper(
-                lambda window: Session(
+            work_path = Path(work)
+            patched_terminfo = build_no_rep_terminfo(curses, work_path)
+            previous_terminfo = os.environ.get("TERMINFO")
+            restored = False
+
+            def restore_terminfo():
+                nonlocal restored
+                if restored or patched_terminfo is None:
+                    return
+                restored = True
+                if previous_terminfo is None:
+                    os.environ.pop("TERMINFO", None)
+                else:
+                    os.environ["TERMINFO"] = previous_terminfo
+
+            def run_session(window):
+                restore_terminfo()
+                return Session(
                     Screen(window),
                     root,
                     mode,
                     archive_url,
-                    Path(work),
+                    work_path,
                     version=version,
                     manifest=manifest,
                 ).run()
-            )
+
+            if patched_terminfo is not None:
+                os.environ["TERMINFO"] = patched_terminfo
+            try:
+                return curses.wrapper(run_session)
+            finally:
+                restore_terminfo()
     except Quit:
         return 0
     except KeyboardInterrupt:
