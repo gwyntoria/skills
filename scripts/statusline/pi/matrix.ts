@@ -158,21 +158,29 @@ function isSubagentDetails(value: unknown): value is SubagentDetails {
 	return isRecord(value) && typeof value.mode === "string" && Array.isArray(value.results);
 }
 
-function extractSubagentDetails(entry: unknown): SubagentDetails | undefined {
+function extractSubagentDetails(entry: unknown): { details: SubagentDetails; alreadyAccounted: boolean } | undefined {
 	if (!isRecord(entry)) return undefined;
 	if (entry.type === "custom_message" && entry.customType === "subagent-slash-result") {
 		const details = isRecord(entry.details) && isRecord(entry.details.result) ? entry.details.result.details : undefined;
-		return isSubagentDetails(details) ? details : undefined;
+		return isSubagentDetails(details) ? { details, alreadyAccounted: false } : undefined;
 	}
-	if (entry.type === "message" && isRecord(entry.message) && entry.message.role === "toolResult" && !entry.message.usage) {
+	if (entry.type === "message" && isRecord(entry.message) && entry.message.role === "toolResult") {
 		const { toolName, details } = entry.message;
 		if (!isSubagentDetails(details)) return undefined;
 		if (toolName === "subagent" || toolName === "subagent_wait"
 			|| "asyncId" in details || "completions" in details || "runId" in details) {
-			return details;
+			return { details, alreadyAccounted: Boolean(entry.message.usage) };
 		}
 	}
 	return undefined;
+}
+
+function extractAccountedUsageRunId(entry: unknown): string | undefined {
+	if (!isRecord(entry) || entry.type !== "usage" || entry.kind !== "subagent") return undefined;
+	if (!parseUsageCost(entry.usage)?.hasValue || typeof entry.note !== "string") return undefined;
+	const parts = entry.note.trim().split(/\s+/);
+	const runId = parts.length >= 2 ? parts[parts.length - 1] : parts[0];
+	return runId && SAFE_RUN_ID.test(runId) ? runId : undefined;
 }
 
 function extractNotifiedAsyncRuns(entry: unknown): { runId: string; workflow: boolean }[] {
@@ -245,23 +253,37 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 		cost += usage.cost;
 		return true;
 	};
-	const resultIdentity = (r: UnknownRecord) =>
+	const resultIdentity = (r: UnknownRecord, fallbackRunId?: string) =>
 		typeof r.runId === "string" && r.runId ? `run:${r.runId}`
-			: typeof r.sessionFile === "string" && r.sessionFile ? `session:${r.sessionFile}` : undefined;
+			: typeof fallbackRunId === "string" && fallbackRunId ? `run:${fallbackRunId}`
+				: typeof r.sessionFile === "string" && r.sessionFile ? `session:${r.sessionFile}` : undefined;
+
+	for (const entry of entries) {
+		const accountedRunId = extractAccountedUsageRunId(entry);
+		if (accountedRunId) seen.add(`run:${accountedRunId}`);
+	}
 
 	for (const entry of entries) {
 		for (const run of extractNotifiedAsyncRuns(entry)) {
 			(run.workflow ? workflowRunIds : asyncRunIds).add(run.runId);
 		}
-		const details = extractSubagentDetails(entry);
-		if (!details) continue;
+		const extracted = extractSubagentDetails(entry);
+		if (!extracted) continue;
+		const { details, alreadyAccounted } = extracted;
 		if (details.mode === "workflow" && typeof details.runId === "string" && details.asyncId) {
 			workflowRunIds.add(details.runId);
 		} else if (typeof details.asyncId === "string" && details.results.length === 0) {
 			asyncRunIds.add(details.asyncId);
 		}
+		const singleFallbackRunId = details.results.length === 1 ? details.runId : undefined;
 		for (const item of details.results) {
-			if (isRecord(item)) addChild(parseUsageCost(item.usage), resultIdentity(item));
+			if (!isRecord(item)) continue;
+			const identity = resultIdentity(item, singleFallbackRunId);
+			if (alreadyAccounted) {
+				if (identity) seen.add(identity);
+			} else {
+				addChild(parseUsageCost(item.usage), identity);
+			}
 		}
 		if (Array.isArray(details.completions)) {
 			for (const completion of details.completions) {
@@ -271,8 +293,15 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 					completedRunIds.add(completion.runId);
 				}
 				if (Array.isArray(completion.results)) {
+					const completionFallbackRunId = completion.results.length === 1 && typeof completion.runId === "string" ? completion.runId : undefined;
 					for (const item of completion.results) {
-						if (isRecord(item)) addChild(parseUsageCost(item.usage), resultIdentity(item));
+						if (!isRecord(item)) continue;
+						const identity = resultIdentity(item, completionFallbackRunId);
+						if (alreadyAccounted) {
+							if (identity) seen.add(identity);
+						} else {
+							addChild(parseUsageCost(item.usage), identity);
+						}
 					}
 				}
 			}
