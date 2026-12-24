@@ -39,10 +39,11 @@ VARIANT_PREVIEWS = {
         + paint("33", " 45% 52K in"),
     ),
     ("pi", "matrix"): (
-        paint("36", "╭─ Agent ─────────────────┬─ Workspace & Budget ───────╮"),
-        paint("36", "│ Pi  High ▰▰▰▰▱          │ ~/skills       ⎇ main +2   │"),
-        paint("36", "│ project:trusted  ○ idle │ ▓▓▓▓░░░░ 45%   52K in      │"),
-        paint("36", "╰─────────────────────────┴─────────── v1.10.0  14:30 ─╯"),
+        paint("36", "╭─ Agent ──────────────────────────────────────────────╮"),
+        paint("36", "│ Pi  High ▰▰▰▰▱                                ○ idle │"),
+        paint("36", "│ scripts/statusline/pi                      ⎇ main +2 │"),
+        paint("36", "│ ▓▓▓▓░░░░ 45%              5h 98% 4h53m  7d 62% 2d17h │"),
+        paint("36", "╰───────────────────────────────────── v1.10.0  14:30 ─╯"),
     ),
     ("agy", "powerline"): (
         paint("1;35", " Gemini 4 Neon ")
