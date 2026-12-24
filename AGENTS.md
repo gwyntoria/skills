@@ -4,7 +4,7 @@ This repo mainly contains personal rules and skills used by agents, as well as s
 
 ## Version Number
 
-Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes in `scripts/gwyn.sh` or `scripts/gwyn-tool`. Only `patch` can be modified by agents.
+Update version number in `scripts/gwyn-tool/version.yaml` after modifying codes in `scripts/gwyn.sh` or `scripts/gwyn-tool`. Only `patch` can be modified by agents. Increment each affected `patch` at most once per commit: if staged or unstaged changes already include a bump relative to `HEAD`, keep that value until committed.
 
 ## Testing
 
