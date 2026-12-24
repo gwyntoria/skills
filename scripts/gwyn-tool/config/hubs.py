@@ -584,7 +584,7 @@ class ContentDeck:
         )
         title = f"{self.kind}  ·  {scope_pill}"
         footer = (
-            "↑↓ Action  │  Enter/1-4 Run  │  g Scope  │  "
+            "↑↓ Action  │  Enter/1-4 Run  │  Tab/g Scope  │  "
             "r Refresh  │  Esc Back  │  q Exit"
         )
         draw_page_frame(
@@ -631,7 +631,7 @@ class ContentDeck:
                 raise Quit
             if key in BACK:
                 return
-            if key in (ord("g"), ord("G")):
+            if key in (9, ord("g"), ord("G")):
                 self.scope = "project" if self.scope == "global" else "global"
                 target = (
                     self.session.home
