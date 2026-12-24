@@ -1183,18 +1183,6 @@ class Lifecycle:
             self.pi_packages(
                 managed.launcher if managed else executable, self.configured
             )
-        if not self.uninstall and self.agent in ("codex", "pi"):
-            cache = (
-                "models_cache.json"
-                if self.agent == "codex"
-                else "models-store.json"
-            )
-            for root in self.roots:
-                self.add(
-                    self.optional,
-                    join(root, cache),
-                    "Remove model catalog cache",
-                )
 
     def execute(self):
         executable = self.command_paths[0] if self.command_paths else None
