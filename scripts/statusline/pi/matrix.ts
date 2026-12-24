@@ -105,6 +105,33 @@ function isUsingSubscription(ctx: ExtensionContext): boolean {
 			&& ctx.modelRegistry.getProvider(model.provider)?.auth.oauth?.isSubscription === true);
 }
 
+const OPENAI_BILLING = "matrix:openai-subscription";
+
+type Quota = { label: "5h" | "7d"; remaining: number; reset: number };
+
+function codexWindows(body: unknown): Quota[] {
+	if (!isRecord(body) || !isRecord(body.rate_limit)) return [];
+	const windows: Quota[] = [];
+	for (const w of [body.rate_limit.primary_window, body.rate_limit.secondary_window]) {
+		if (!isRecord(w)) continue;
+		const label = w.limit_window_seconds === 18000 ? "5h" : w.limit_window_seconds === 604800 ? "7d" : undefined;
+		const used = w.used_percent;
+		if (!label || typeof used !== "number" || !Number.isFinite(used) || used < 0 || used > 100) continue;
+		if (typeof w.reset_at !== "number" || !Number.isFinite(w.reset_at)) continue;
+		windows.push({ label, remaining: Math.floor(100 - used), reset: w.reset_at * 1000 });
+	}
+	return windows.sort((a, b) => a.label.localeCompare(b.label));
+}
+
+function quotaText(q: Quota, now: number, countdown: boolean) {
+	const color = q.remaining > 50 ? colors.green : q.remaining >= 20 ? colors.yellow : colors.red;
+	const minutes = Math.ceil((q.reset - now) / 60000);
+	const hours = Math.floor(minutes / 60);
+	const time = hours >= 24 ? `${Math.floor(hours / 24)}d${hours % 24}h` : hours ? `${hours}h${minutes % 60}m` : `${minutes}m`;
+	return paint(colors.subtle, q.label + " ") + paint(color, `${q.remaining}%`, true)
+		+ (countdown ? paint(colors.muted, " " + time) : "");
+}
+
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
 const SAFE_RUN_ID = /^[A-Za-z0-9._-]+$/;
 const SUBAGENT_EVENTS = ["subagent:async-complete", "subagent:foreground-complete", "subagent:jobs-changed"] as const;
@@ -216,7 +243,19 @@ function subagentTempRoot(): string {
 	return join(tmpdir(), `pi-subagents-${scope}`);
 }
 
+function subscriptionCost(provider: unknown, openaiSubscription: boolean) {
+	return provider === "openai-codex" || (provider === "openai" && openaiSubscription);
+}
+
+function childUsage(item: UnknownRecord, openaiSubscription: boolean) {
+	const usage = parseUsageCost(item.usage);
+	const provider = item.provider ?? (typeof item.model === "string" ? item.model.split("/")[0] : undefined);
+	if (usage && subscriptionCost(provider, openaiSubscription)) usage.cost = 0;
+	return usage;
+}
+
 function readMetadataUsage(
+	openaiSubscription: boolean,
 	artifactsDirs: Iterable<string>,
 	runId: string,
 	agent: string,
@@ -229,14 +268,14 @@ function readMetadataUsage(
 			const suffix = index !== undefined ? `_${index}` : "";
 			const meta = readJsonFile(join(dir, `${runId}_${safeAgent}${suffix}_meta.json`));
 			if (!meta || meta.runId !== runId || meta.agent !== agent) continue;
-			const parsed = parseUsageCost(meta.usage);
+			const parsed = childUsage(meta, openaiSubscription);
 			if (parsed?.hasValue) return parsed;
 		}
 	}
 	return undefined;
 }
 
-function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<ExtensionContext["sessionManager"]["getEntries"]>) {
+function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<ExtensionContext["sessionManager"]["getEntries"]>, openaiSubscription: boolean) {
 	let cost = 0;
 	let hasPendingAsync = false;
 	const seen = new Set<string>();
@@ -264,6 +303,7 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 	}
 
 	for (const entry of entries) {
+		if (entry.type === "custom" && entry.customType === OPENAI_BILLING && typeof entry.data === "boolean") openaiSubscription = entry.data;
 		for (const run of extractNotifiedAsyncRuns(entry)) {
 			(run.workflow ? workflowRunIds : asyncRunIds).add(run.runId);
 		}
@@ -282,7 +322,7 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 			if (alreadyAccounted) {
 				if (identity) seen.add(identity);
 			} else {
-				addChild(parseUsageCost(item.usage), identity);
+				addChild(childUsage(item, openaiSubscription), identity);
 			}
 		}
 		if (Array.isArray(details.completions)) {
@@ -300,7 +340,7 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 						if (alreadyAccounted) {
 							if (identity) seen.add(identity);
 						} else {
-							addChild(parseUsageCost(item.usage), identity);
+							addChild(childUsage(item, openaiSubscription), identity);
 						}
 					}
 				}
@@ -358,7 +398,7 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 		}
 		for (const [runId, agent] of refs) {
 			if (seen.has(`run:${runId}`)) continue;
-			if (!agent || !addChild(readMetadataUsage(artifactsDirs, runId, agent), `run:${runId}`)) {
+			if (!agent || !addChild(readMetadataUsage(openaiSubscription, artifactsDirs, runId, agent), `run:${runId}`)) {
 				hasPendingAsync = true;
 			}
 		}
@@ -381,7 +421,7 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 			const flatIndex = steps.length > 1 ? index : undefined;
 			const identity = flatIndex === undefined ? `run:${asyncRunId}` : `run:${asyncRunId}:${flatIndex}`;
 			if (seen.has(identity)) return;
-			const usage = readMetadataUsage(artifactsDirs, asyncRunId, step.agent, flatIndex === undefined ? [undefined, 0] : [flatIndex]);
+			const usage = readMetadataUsage(openaiSubscription, artifactsDirs, asyncRunId, step.agent, flatIndex === undefined ? [undefined, 0] : [flatIndex]);
 			const resolved = addChild(usage, identity);
 			if (!resolved || step.status === "pending" || step.status === "running") hasPendingAsync = true;
 		});
@@ -393,28 +433,46 @@ function collectSubagentCost(ctx: ExtensionContext, entries: ReturnType<Extensio
 function sessionMetrics(ctx: ExtensionContext) {
 	const entries = ctx.sessionManager.getEntries();
 	let input = 0, output = 0, cost = 0;
+	// Older sessions lack billing markers. Use the first known mode, then the configured login.
+	const first = entries.find(e => e.type === "custom" && e.customType === OPENAI_BILLING);
+	const openai = ctx.model?.provider === "openai" ? ctx.model : ctx.modelRegistry.getAll().find(m => m.provider === "openai");
+	const initial = first?.type === "custom" && typeof first.data === "boolean" ? first.data
+		: Boolean(openai && ctx.modelRegistry.isUsingOAuth(openai));
+	let openaiSubscription = initial;
+	let provider = ctx.model?.provider;
 	for (const entry of entries) {
+		if (entry.type === "custom" && entry.customType === OPENAI_BILLING && typeof entry.data === "boolean") openaiSubscription = entry.data;
+		if (entry.type === "model_change") provider = entry.provider;
+		if (entry.type === "message" && entry.message.role === "assistant") provider = entry.message.provider;
 		const usage = entry.type === "message"
 			? (entry.message.role === "assistant" || entry.message.role === "toolResult" ? entry.message.usage : undefined)
 			: (entry.type === "usage" || entry.type === "compaction" || entry.type === "branch_summary" ? entry.usage : undefined);
 		if (usage) {
 			input += usage.input;
 			output += usage.output;
-			if (Number.isFinite(usage.cost?.total)) cost += usage.cost.total;
+			const source = entry.type === "usage" ? entry.provider : provider;
+			const details = extractSubagentDetails(entry)?.details;
+			const children = details?.results.filter(isRecord).map(item => childUsage(item, openaiSubscription));
+			if (children?.length && children.every(child => child?.hasValue)) {
+				for (const child of children) cost += child?.cost ?? 0;
+			} else if (!subscriptionCost(source, openaiSubscription) && Number.isFinite(usage.cost?.total)) {
+				cost += usage.cost.total;
+			}
 		}
 	}
-	const subagent = collectSubagentCost(ctx, entries);
+	const subagent = collectSubagentCost(ctx, entries, initial);
 	return {
 		input,
 		output,
 		cost: cost + subagent.cost,
 		hasPendingAsync: subagent.hasPendingAsync,
 		subscription: isUsingSubscription(ctx),
+		openai: ctx.model?.provider === "openai" || ctx.model?.provider === "openai-codex",
 		percent: ctx.getContextUsage()?.percent,
 	};
 }
 
-function matrix(width: number, agent: string[], workspace: string[], usage: ReturnType<typeof sessionMetrics>, foot: string) {
+function matrix(width: number, agent: string[], workspace: string[], usage: ReturnType<typeof sessionMetrics>, foot: string, quotas: Quota[] = []) {
 	if (width < 5) return [];
 	const { input, output, cost, subscription, percent } = usage;
 	const used = Math.max(0, Math.min(100, percent ?? 0));
@@ -424,12 +482,24 @@ function matrix(width: number, agent: string[], workspace: string[], usage: Retu
 		return paint(color, "▓".repeat(filled)) + paint(colors.track, "░".repeat(blocks - filled))
 			+ " " + paint(color, (percent == null ? "?" : used.toFixed(0)) + "%", true);
 	}
-	const costShort = paint(colors.yellow, formatCost(cost));
-	const costText = costShort + (subscription ? paint(colors.subtle, " (sub)") : "");
+	const now = Date.now();
+	const windows = quotas.filter(q => q.reset > now);
+	const showQuota = subscription && usage.openai;
+	const costShort = showQuota ? windows.map(q => quotaText(q, now, false)).join("  ") || paint(colors.muted, "sub --")
+		: paint(colors.yellow, formatCost(cost));
+	const costText = showQuota && windows.length ? windows.map(q => quotaText(q, now, true)).join("  ")
+		: costShort + (subscription && !showQuota ? paint(colors.subtle, " (sub)") : "");
 	const incoming = paint(colors.sky, scaleTokens(input));
 	const outgoing = paint(colors.sky, scaleTokens(output));
 	const tokens = incoming + paint(colors.subtle, " in") + (output ? "  " + outgoing + paint(colors.subtle, " out") : "");
 	const budget = [meter(8) + "  " + costText, tokens];
+	if (showQuota && windows.length) {
+		const rows = [meter(8), tokens];
+		const col = Math.max(...rows.map(row => visibleWidth(row))) + 2;
+		const full = col + Math.max(...windows.map(q => visibleWidth(quotaText(q, now, true))));
+		const countdown = full + Math.max(24, ...agent.map(row => visibleWidth(row) + 2)) + 36 <= width;
+		windows.forEach((q, i) => { budget[i] = rows[i] + " ".repeat(col - visibleWidth(rows[i])) + quotaText(q, now, countdown); });
+	}
 
 	const border = (text: string) => paint(colors.border, text);
 	const rule = (n: number) => "─".repeat(n);
@@ -483,6 +553,7 @@ function matrix(width: number, agent: string[], workspace: string[], usage: Retu
 		meter(6) + "  " + compact + "  " + costText,
 		meter(6) + "  " + compact + "  " + costShort,
 		meter(6) + "  " + costShort,
+		...(showQuota ? [costShort] : []),
 	].find(text => visibleWidth(text) <= space) ?? meter(6);
 	const first = { title: "Agent", span: a, rows: agent };
 	const second = { title: "Workspace & Budget", span, rows: [location, summary] };
@@ -495,6 +566,13 @@ export default function (pi: ExtensionAPI) {
 	const calls = new Set<string>();
 	const repaint = () => footer?.repaint();
 
+	// Pi records the provider but not whether an OpenAI turn used OAuth or an API key.
+	pi.on("before_agent_start", (_event, ctx) => {
+		if (ctx.mode !== "tui" || ctx.model?.provider !== "openai") return;
+		const last = ctx.sessionManager.getEntries().findLast(e => e.type === "custom" && e.customType === OPENAI_BILLING);
+		const subscription = isUsingSubscription(ctx);
+		if (last?.type !== "custom" || last.data !== subscription) pi.appendEntry(OPENAI_BILLING, subscription);
+	});
 	pi.on("agent_start", repaint);
 	pi.on("agent_settled", () => { calls.clear(); repaint(); });
 	pi.on("model_select", repaint);
@@ -512,6 +590,43 @@ export default function (pi: ExtensionAPI) {
 			const signal = stop.signal;
 			const host = process.env.SSH_CONNECTION || process.env.SSH_TTY ? label(hostname().split(".")[0]) : "";
 			let metrics: { leaf: string | null; model: ExtensionContext["model"]; usage: ReturnType<typeof sessionMetrics> } | undefined;
+			let quotas: Quota[] = [];
+			let quotaModel: ExtensionContext["model"];
+			let account: string | undefined;
+			let nextQuery = 0;
+			let checkingQuota = false;
+			const refreshQuota = async () => {
+				const model = ctx.model;
+				if (checkingQuota || signal.aborted || model?.provider !== "openai-codex" || !isUsingSubscription(ctx)
+					|| model.baseUrl !== "https://chatgpt.com/backend-api") return;
+				checkingQuota = true;
+				try {
+					const login = await ctx.modelRegistry.getProviderAuth(model.provider);
+					if (signal.aborted || model !== ctx.model) return;
+					const token = login?.source === "OAuth" ? login.auth.apiKey : undefined;
+					if (!token) { quotas = []; return; }
+					const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString());
+					const id = claims["https://api.openai.com/auth"]?.chatgpt_account_id;
+					if (typeof id !== "string" || !id) { quotas = []; return; }
+					if (account === id && Date.now() < nextQuery) return;
+					if (account !== id) quotas = [];
+					account = id;
+					nextQuery = Date.now() + 5 * 60_000;
+					const response = await fetch("https://chatgpt.com/backend-api/wham/usage", {
+						headers: { Authorization: `Bearer ${token}`, "ChatGPT-Account-Id": id },
+						redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+					});
+					const result = response.ok ? codexWindows(await response.json()) : [];
+					if (signal.aborted || model !== ctx.model || account !== id) return;
+					quotas = result;
+					for (const q of quotas) if (q.reset > Date.now()) nextQuery = Math.min(nextQuery, q.reset);
+				} catch {
+					quotas = [];
+				} finally {
+					checkingQuota = false;
+					if (!signal.aborted) tui.requestRender();
+				}
+			};
 			let git: { cwd: string; text: string } | undefined;
 			let checkingGit = false;
 			const refresh = async () => {
@@ -536,6 +651,7 @@ export default function (pi: ExtensionAPI) {
 			};
 			const timer = setInterval(() => {
 				if (metrics?.usage.hasPendingAsync) metrics = undefined;
+				void refreshQuota();
 				void refresh();
 			}, 5000);
 			timer.unref();
@@ -559,7 +675,15 @@ export default function (pi: ExtensionAPI) {
 					if (signal.aborted) return [];
 					const { model, cwd, thinkingLevel } = ctx;
 					const leaf = ctx.sessionManager.getLeafId();
-					if (!metrics || leaf !== metrics.leaf || model !== metrics.model) {
+					const subscription = isUsingSubscription(ctx);
+					const target = subscription && model?.provider === "openai-codex" ? model : undefined;
+					if (target !== quotaModel) {
+						quotaModel = target;
+						account = undefined;
+						quotas = [];
+						if (target) void refreshQuota();
+					}
+					if (!metrics || leaf !== metrics.leaf || model !== metrics.model || subscription !== metrics.usage.subscription) {
 						metrics = { leaf, model, usage: sessionMetrics(ctx) };
 					}
 					const [stateColor, stateText] = states[prompt ?? (calls.size ? "tool" : ctx.isIdle() ? "idle" : "work")];
@@ -576,7 +700,7 @@ export default function (pi: ExtensionAPI) {
 					];
 					const now = new Date();
 					const time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
-					const lines = matrix(width - 2, agent, workspace, metrics.usage, ` v${VERSION}  ${time} `);
+					const lines = matrix(width - 2, agent, workspace, metrics.usage, ` v${VERSION}  ${time} `, quotas);
 					const statuses = [...footerData.getExtensionStatuses()].sort(([a], [b]) => a.localeCompare(b))
 						.map(([, text]) => label(text).trim()).filter(Boolean).join(" ");
 					if (statuses) lines.push(truncateToWidth(statuses, width, ""));
