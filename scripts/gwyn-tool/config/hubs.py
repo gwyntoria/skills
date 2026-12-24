@@ -1,4 +1,4 @@
-"""Interactive hub screens for Skill, Rule (Command Deck) and Agent (Matrix Workbench)."""
+"""Interactive hub screens for Skill, Rule (Command Deck) and Agent (Overview)."""
 
 import os
 import curses
@@ -655,12 +655,15 @@ class ContentDeck:
 
 
 class AgentWorkbench:
-    """Matrix Workbench hub (Variant B) for Agent install, cleanup, uninstall, and inspection."""
+    """Agent overview with independent row selection and batch action focus."""
+
+    ACTIONS = ("install", "cleanup", "uninstall")
 
     def __init__(self, session):
         self.session = session
         self.screen = session.screen
         self.cursor = 0
+        self.action_index = 0
         self.show_paths = False
         self.agents = []
         self.selected = set()
@@ -699,14 +702,13 @@ class AgentWorkbench:
                 lines.append(f"{mark}{box} {name}  {cli}")
             return lines
 
-        w_name = 13
-        w_cli = 12
-        w_data = 16
-        w_cont = 16
-        w_sl = 13
-        w_bun = max(
-            10, width - (5 + w_name + w_cli + w_data + w_cont + w_sl + 6)
-        )
+        if width < 95:
+            w_name, w_cli, w_data, w_cont, w_sl = 11, 9, 12, 17, 15
+        else:
+            w_name, w_cli, w_data, w_cont, w_sl = 13, 12, 16, 18, 16
+        w_bun = width - (10 + w_name + w_cli + w_data + w_cont + w_sl)
+        if w_bun < 10:
+            w_bun = 0
         header = (
             f"{paint('2', 'SEL')}  "
             + pad_ansi(paint("1", "AGENT"), w_name)
@@ -719,7 +721,7 @@ class AgentWorkbench:
             + " "
             + pad_ansi(paint("1", "STATUSLINE"), w_sl)
             + " "
-            + paint("1", "BUNDLES")
+            + (paint("1", "BUNDLES") if w_bun else "")
         )
         lines = [header, rule_line]
         for idx, ag in enumerate(self.agents):
@@ -744,7 +746,7 @@ class AgentWorkbench:
             )
             cont_txt = (
                 paint(
-                    "36", truncate_plain(",".join(ag.content_entries), w_cont)
+                    "36", truncate_plain(", ".join(ag.content_entries), w_cont)
                 )
                 if ag.content_entries
                 else paint("2", "—")
@@ -799,64 +801,65 @@ class AgentWorkbench:
             return lines
 
         return [
-            paint("1;97", f"INSPECT · {ag.name}")
-            + paint("2", f"   Profile: {ag.profile_dir}"),
-            f"  {paint('2', 'Cleanable:')} "
-            + (
+            paint("1;96", f"{ag.name} / Profile"),
+            f"Directory    {ag.profile_dir}",
+            "Preserved    "
+            + paint("36", ", ".join(ag.content_entries) or "None"),
+            "Cleanable    "
+            + paint(
+                "33",
                 truncate_plain(
-                    ", ".join(ag.cleanable_entries), max(14, width - 16)
-                )
-                if ag.cleanable_entries
-                else paint("2", "None")
-            ),
-            f"  {paint('2', 'Preserved:')} "
-            + (
-                paint(
-                    "36",
-                    truncate_plain(
-                        ", ".join(ag.content_entries), max(14, width - 16)
-                    ),
-                )
-                if ag.content_entries
-                else paint("2", "None")
+                    f"{len(ag.cleanable_entries)} · "
+                    + ", ".join(ag.cleanable_entries)
+                    if ag.cleanable_entries
+                    else "None",
+                    width - 13,
+                ),
             ),
         ]
 
     def _render_body(self, width):
-        rule_line = paint("2", "─" * max(12, width))
-        sel_n = len(self.selected)
-        toggle_label = (
-            "[4] Show profile detail"
-            if self.show_paths
-            else "[4] Toggle PATH detail"
+        rule_line = paint("2", "─" * width)
+        names = " · ".join(AGENTS[key] for key in self.ordered_selected())
+        detail = self._render_detail(width)
+        toggle = "[4] Show profile" if self.show_paths else "[4] Show PATH"
+        detail[0] = pad_ansi(detail[0], width - len(toggle)) + paint(
+            "36", toggle
         )
+        actions = []
+        for index, action in enumerate(self.ACTIONS):
+            focused = index == self.action_index
+            label = f"[{index + 1}] {action.title()}"
+            color = ("32", "33", "31")[index]
+            actions.append(
+                paint(
+                    "1;" + color if focused else color,
+                    ("▸ " if focused else "  ") + label,
+                )
+            )
         return [
             *self._render_matrix_rows(width),
             rule_line,
-            *self._render_detail(width),
+            *detail,
             rule_line,
-            paint("1", f"BATCH ({sel_n} selected): ")
-            + paint("1;32" if sel_n else "2", f"[1] Install ({sel_n})")
-            + "   "
-            + paint("1;33" if sel_n else "2", f"[2] Cleanup ({sel_n})")
-            + "   "
-            + paint("1;31" if sel_n else "2", f"[3] Uninstall ({sel_n})")
-            + "   "
-            + paint("36", toggle_label),
+            paint("1", f"Batch · {len(self.selected)} selected  ")
+            + paint("36", truncate_plain(names or "None", width - 20)),
+            "   ".join(actions) if width >= 48 else actions[self.action_index],
         ]
 
     def _draw(self):
         installed = sum(1 for ag in self.agents if ag.installed)
-        title = f"Agent  ·  {installed}/{len(self.agents)} installed on PATH"
+        title = f"Agent  ·  {installed}/{len(self.agents)} on PATH"
         footer = (
-            "↑↓ Row  │  Space Select  │  a/n All/None  │  "
-            "1 Install  │  2 Cleanup  │  3 Uninstall  │  4/Tab PATH  │  r Refresh  │  Esc Back  │  q Exit"
+            f"Tab Switch  │  Enter {self.ACTIONS[self.action_index].title()}  │  "
+            "↑↓ Row  │  Space Select  │  a/n All/None  │  r Refresh  │  Esc Back  │  q Exit"
         )
         draw_page_frame(
             self.screen,
             title,
             self._render_body,
             footer,
+            compact=True,
             event_line=f"Last: {self.last_event}",
             resize_hint="Resize terminal to view Agent",
         )
@@ -900,14 +903,15 @@ class AgentWorkbench:
         return True
 
     def _handle_action_key(self, key):
-        if key in (ord("4"), 9, curses.KEY_BTAB):
+        if key == ord("4"):
             self.show_paths = not self.show_paths
-        elif key == ord("1") or key in ENTER:
-            self._run_batch("install")
-        elif key == ord("2"):
-            self._run_batch("cleanup")
-        elif key == ord("3"):
-            self._run_batch("uninstall")
+        elif key in (9, curses.KEY_BTAB):
+            step = 1 if key == 9 else -1
+            self.action_index = (self.action_index + step) % len(self.ACTIONS)
+        elif key in ENTER or ord("1") <= key <= ord("3"):
+            if key not in ENTER:
+                self.action_index = key - ord("1")
+            self._run_batch(self.ACTIONS[self.action_index])
         elif key in (ord("r"), ord("R")):
             self.refresh(announce=True)
 

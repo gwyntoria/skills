@@ -121,6 +121,7 @@ def draw_page_frame(
     render_body,
     footer,
     *,
+    compact=False,
     event_line=None,
     resize_hint="Resize terminal to view screen",
 ):
@@ -136,7 +137,7 @@ def draw_page_frame(
         window.refresh()
         return
 
-    banner = page_banner(rows, width)
+    banner = () if compact else page_banner(rows, width)
     if not banner:
         title = f"{COMPACT_WORDMARK} · {title}"
     title_color = (
