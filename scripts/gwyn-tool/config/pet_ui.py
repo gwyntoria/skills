@@ -1,11 +1,13 @@
 """Install or uninstall Codex pets from the Pet menu."""
 
+from subprocess import CalledProcessError
+
 from content.pets import (
     pets_home,
     scan_pets,
-    pet_source,
     remove_pet,
     install_pet,
+    available_pets,
 )
 from content.paths import display
 
@@ -36,7 +38,7 @@ def change_pets(session, *, install):
     installed = scan_pets(root)
     pets = installed
     if install:
-        pets = scan_pets(pet_source(session.catalogs, session.project))
+        pets = available_pets(session.catalogs.work)
     if not pets:
         session.page(
             title, ["No pets available." if install else "No installed pets."]
@@ -61,7 +63,7 @@ def change_pets(session, *, install):
             else:
                 remove_pet(pet)
             results.append(f"{action}ed  {pet.id}")
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, CalledProcessError) as error:
             failed = True
             results.append(f"Failed  {pet.id}: {error}")
     session.page(title, results, failed=failed)

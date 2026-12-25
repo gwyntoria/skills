@@ -1,14 +1,15 @@
 """Codex pet discovery and changes scoped to individual pet directories."""
 
 import os
+import re
 import shutil
-import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from .paths import read_json, safe_root
-from .catalog import download
+from .catalog import API, RAW, download
 
 
 def pets_home(home):
@@ -16,35 +17,39 @@ def pets_home(home):
     return safe_root(codex, "CODEX_HOME") / "pets"
 
 
-def pet_source(catalogs, project):
-    if catalogs.mode == "local" and project.is_relative_to(catalogs.root):
-        return catalogs.root / "pets"
+BESTIARY = "gwyntoria/bestiary"
 
-    # The launcher retains the original archive until the menu exits.
-    destination = catalogs.work / "skills-main" / "pets"
-    if not destination.exists():
-        if catalogs.mode == "archive":
-            archive = catalogs.root.parent / "source.tar.gz"
-        else:
-            archive = download(
-                catalogs.archive_url,
-                catalogs.work / "pets.tar.gz",
-                "Downloading pets",
-            )
-        subprocess.run(
-            [
-                "tar",
-                "-xzf",
-                archive,
-                "-C",
-                catalogs.work,
-                "--",
-                "skills-main/pets",
-            ],
-            check=True,
-            capture_output=True,
+
+def available_pets(work):
+    batch = Path(mkdtemp(dir=work))
+    index = read_json(
+        download(
+            f"{API}{BESTIARY}/git/trees/main?recursive=1",
+            batch / "index.json",
+            "Loading pets",
         )
-    return destination
+    )
+    revision = index.get("sha", "")
+    if index.get("truncated") or not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Incomplete bestiary index")
+    pets = []
+    for entry in index["tree"]:
+        name, _, file = entry["path"].partition("/")
+        if (
+            entry["type"] != "blob"
+            or file != "pet.json"
+            or name in ("", ".", "..")
+        ):
+            continue
+        directory = batch / revision / name
+        directory.mkdir(parents=True)
+        download(
+            f"{RAW}{BESTIARY}/{revision}/{quote(name)}/pet.json",
+            directory / "pet.json",
+            "Loading pet details",
+        )
+        pets.append(read_pet(directory))
+    return pets
 
 
 @dataclass(frozen=True)
@@ -121,10 +126,21 @@ def install_pet(pet, root, previous):
         Path(sprite).is_absolute()
         or ".." in Path(sprite).parts
         or not image.resolve().is_relative_to(pet.directory.resolve())
-        or not image.is_file()
         or image == manifest
     ):
         raise ValueError(f"Invalid spritesheet: {image}")
+    if image.suffix.lower() != ".png":
+        raise ValueError(f"Invalid spritesheet: {image}")
+    revision = pet.directory.parent.name
+    image.parent.mkdir(parents=True, exist_ok=True)
+    download(
+        f"{RAW}{BESTIARY}/{revision}/{quote(pet.directory.name)}/{quote(sprite)}",
+        image,
+        "Downloading pet",
+    )
+    with image.open("rb") as stream:
+        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise ValueError(f"Invalid PNG: {image}")
     root.mkdir(parents=True, exist_ok=True)
     # Stage both files before deleting anything. No backup of the old pet is kept.
     with TemporaryDirectory(dir=root) as work:
