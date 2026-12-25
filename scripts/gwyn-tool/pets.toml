@@ -7,6 +7,14 @@ ref = "main"
 path = "KKengEE"
 
 [[pets]]
+id = "LiLi"
+name = "LiLi"
+description = "ITZY Lia"
+repository = "gwyntoria/bestiary"
+ref = "main"
+path = "LiLi"
+
+[[pets]]
 id = "RyeoWoo"
 name = "RyeoWoo"
 description = "ITZY Chaeryeong"
