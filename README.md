@@ -153,9 +153,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
   </tr>
 </table>
 
-`gwyn tool` 用于管理我个人常用的 Skills、Rules、Agent 和 [Codex Pets](https://github.com/gwyntoria/bestiary)。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
-
-进入 Pet → Install 时，工具从 bestiary 的 main 分支读取宠物列表和配置。确认后只下载所选宠物的 PNG。卸载只读取本地目录。
+`gwyn tool` 用于管理我个人常用的 Skills、Rules、Agent 和 [Codex Pets](https://github.com/gwyntoria/bestiary)。配置菜单需要 Python 3.11 或更高版本。在仓库中运行 `bash scripts/gwyn.sh tool` 或 `python3 scripts/gwyn-tool/main.py` 即可打开配置菜单。
 
 用以下命令将脚本安装到 `~/.local/bin/gwyn`：
 

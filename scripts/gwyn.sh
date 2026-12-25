@@ -837,8 +837,9 @@ main() {
             printf 'Error: Agent configuration requires an interactive terminal.\n' >&2
             return 2
         fi
-        if ! command -v python3 >/dev/null 2>&1; then
-            printf 'Error: tool requires Python 3.10 or later (python3).\n' >&2
+        if ! command -v python3 >/dev/null 2>&1 ||
+            ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+            printf 'Error: tool requires Python 3.11 or later (python3).\n' >&2
             return 2
         fi
         if [ -n "$SCRIPT_SOURCE" ]; then

@@ -4,12 +4,14 @@ import os
 import re
 import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
+from tempfile import TemporaryDirectory
 from dataclasses import dataclass
 from urllib.parse import quote
 
+import tomllib
+
 from .paths import read_json, safe_root
-from .catalog import API, RAW, download
+from .catalog import RAW, download
 
 
 def pets_home(home):
@@ -17,38 +19,49 @@ def pets_home(home):
     return safe_root(codex, "CODEX_HOME") / "pets"
 
 
-BESTIARY = "gwyntoria/bestiary"
+PET_CATALOG = f"{RAW}gwyntoria/skills/main/scripts/gwyn-tool/pets.toml"
+
+
+@dataclass(frozen=True)
+class CatalogPet:
+    id: str
+    name: str
+    description: str
+    source: str
 
 
 def available_pets(work):
-    batch = Path(mkdtemp(dir=work))
-    index = read_json(
-        download(
-            f"{API}{BESTIARY}/git/trees/main?recursive=1",
-            batch / "index.json",
-            "Loading pets",
-        )
-    )
-    revision = index.get("sha", "")
-    if index.get("truncated") or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("Incomplete bestiary index")
+    path = download(PET_CATALOG, work / "pets.toml", "Loading pets")
+    with path.open("rb") as stream:
+        entries = tomllib.load(stream).get("pets")
+    if not isinstance(entries, list):
+        raise ValueError("pets.toml requires a list of pets")
     pets = []
-    for entry in index["tree"]:
-        name, _, file = entry["path"].partition("/")
-        if (
-            entry["type"] != "blob"
-            or file != "pet.json"
-            or name in ("", ".", "..")
+    fields = ("id", "name", "description", "repository", "ref", "path")
+    for number, entry in enumerate(entries, 1):
+        if not isinstance(entry, dict) or any(
+            not isinstance(entry.get(key), str) or not entry[key].strip()
+            for key in fields
         ):
-            continue
-        directory = batch / revision / name
-        directory.mkdir(parents=True)
-        download(
-            f"{RAW}{BESTIARY}/{revision}/{quote(name)}/pet.json",
-            directory / "pet.json",
-            "Loading pet details",
+            raise ValueError(f"Invalid fields in pets.toml entry {number}")
+        identity, name, description, repo, ref, folder = (
+            entry[k] for k in fields
         )
-        pets.append(read_pet(directory))
+        if (
+            not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo)
+            or any(
+                part in ("", ".", "..")
+                for part in f"{repo}/{ref}/{folder}".split("/")
+            )
+            or not identity.isprintable()
+            or identity in (".", "..")
+            or Path(identity).name != identity
+        ):
+            raise ValueError(
+                f"Invalid ID or source in pets.toml entry {number}"
+            )
+        source = f"{RAW}{repo}/{quote(ref)}/{quote(folder)}"
+        pets.append(CatalogPet(identity, name, description, source))
     return pets
 
 
@@ -113,41 +126,45 @@ def install_pet(pet, root, previous):
         or (target.exists() and (not previous or previous.directory != target))
     ):
         raise ValueError(f"Refusing to overwrite unrelated path: {target}")
-    if read_pet(pet.directory) != pet or pet.directory.resolve().is_relative_to(
-        root.resolve()
-    ):
-        raise ValueError(f"Invalid pet source: {pet.directory}")
-    manifest = pet.directory / "pet.json"
-    sprite = read_json(manifest).get("spritesheetPath")
-    if not isinstance(sprite, str) or not sprite or "\x00" in sprite:
-        raise ValueError(f"Invalid spritesheetPath: {manifest}")
-    image = pet.directory / sprite
-    if (
-        Path(sprite).is_absolute()
-        or ".." in Path(sprite).parts
-        or not image.resolve().is_relative_to(pet.directory.resolve())
-        or image == manifest
-    ):
-        raise ValueError(f"Invalid spritesheet: {image}")
-    if image.suffix.lower() != ".png":
-        raise ValueError(f"Invalid spritesheet: {image}")
-    revision = pet.directory.parent.name
-    image.parent.mkdir(parents=True, exist_ok=True)
-    download(
-        f"{RAW}{BESTIARY}/{revision}/{quote(pet.directory.name)}/{quote(sprite)}",
-        image,
-        "Downloading pet",
-    )
-    with image.open("rb") as stream:
-        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
-            raise ValueError(f"Invalid PNG: {image}")
     root.mkdir(parents=True, exist_ok=True)
-    # Stage both files before deleting anything. No backup of the old pet is kept.
     with TemporaryDirectory(dir=root) as work:
-        staged = Path(work) / pet.id
+        directory = Path(work) / "download"
+        directory.mkdir()
+        manifest = download(
+            f"{pet.source}/pet.json",
+            directory / "pet.json",
+            "Loading pet details",
+        )
+        data = read_json(manifest)
+        if not isinstance(data, dict) or data.get("id") != pet.id:
+            raise ValueError(f"Pet ID does not match pets.toml: {pet.id}")
+        sprite = data.get("spritesheetPath")
+        if not isinstance(sprite, str) or not sprite or "\x00" in sprite:
+            raise ValueError(f"Invalid spritesheetPath: {manifest}")
+        image = directory / sprite
+        if (
+            Path(sprite).is_absolute()
+            or ".." in Path(sprite).parts
+            or not image.resolve().is_relative_to(directory.resolve())
+            or image == manifest
+        ):
+            raise ValueError(f"Invalid spritesheet: {image}")
+        if image.suffix.lower() != ".png":
+            raise ValueError(f"Invalid spritesheet: {image}")
+        image.parent.mkdir(parents=True, exist_ok=True)
+        download(
+            f"{pet.source}/{quote(sprite)}",
+            image,
+            "Downloading pet",
+        )
+        with image.open("rb") as stream:
+            if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+                raise ValueError(f"Invalid PNG: {image}")
+        # Only the manifest and PNG belong in the installed directory.
+        staged = Path(work) / "staged"
         (staged / sprite).parent.mkdir(parents=True)
-        shutil.copyfile(manifest, staged / "pet.json")
-        shutil.copyfile(image, staged / sprite)
+        manifest.rename(staged / "pet.json")
+        image.rename(staged / sprite)
         if previous:
             remove_pet(previous)
         staged.rename(target)

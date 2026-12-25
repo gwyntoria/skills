@@ -1,0 +1,15 @@
+[[pets]]
+id = "KKengEE"
+name = "KKengEE"
+description = "ITZY Yeji"
+repository = "gwyntoria/bestiary"
+ref = "main"
+path = "KKengEE"
+
+[[pets]]
+id = "RyeoWoo"
+name = "RyeoWoo"
+description = "ITZY Chaeryeong"
+repository = "gwyntoria/bestiary"
+ref = "main"
+path = "RyeoWoo"

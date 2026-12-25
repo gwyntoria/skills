@@ -174,8 +174,8 @@ def start(mode, archive_url):
 
 
 def main(args):
-    if sys.version_info < (3, 10):
-        print("Error: config requires Python 3.10 or later.", file=sys.stderr)
+    if sys.version_info < (3, 11):
+        print("Error: gwyn tool requires Python 3.11 or later.", file=sys.stderr)
         return 2
     if args and args[0] == "--worker":
         from content.catalog import InvalidRule, worker
