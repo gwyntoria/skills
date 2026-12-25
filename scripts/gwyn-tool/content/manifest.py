@@ -1,13 +1,12 @@
-"""Load and strictly validate the bundled catalog.json manifest."""
+"""Load and strictly validate the bundled catalog.toml manifest."""
 
 import re
-from pathlib import Path
+import tomllib
 from dataclasses import dataclass
+from pathlib import Path
 
-from content.paths import read_json
 
-
-CATALOG_FILENAME = "catalog.json"
+CATALOG_FILENAME = "catalog.toml"
 DEFAULT_CATALOG_PATH = Path(__file__).resolve().parents[1] / CATALOG_FILENAME
 
 SKILL_KINDS = frozenset({"github_archive", "raw_skill_md", "static_list"})
@@ -93,9 +92,9 @@ def _fail(path, field, message):
     raise ValueError(f"Invalid catalog manifest ({path}) at {field}: {message}")
 
 
-def _expect_object(path, field, value, *, allowed=None, required=None):
+def _expect_table(path, field, value, *, allowed=None, required=None):
     if not isinstance(value, dict):
-        _fail(path, field, "expected a JSON object")
+        _fail(path, field, "expected a TOML table")
     if required is not None:
         missing = sorted(required - value.keys())
         if missing:
@@ -160,7 +159,7 @@ def _check_dependency_cycles(path, field, deps):
 
 
 def _parse_dependencies(path, field, value):
-    raw = _expect_object(path, field, value)
+    raw = _expect_table(path, field, value)
     deps = {}
     for skill, targets in raw.items():
         name = _expect_nonempty_str(path, f"{field}.{skill}", skill)
@@ -208,7 +207,7 @@ def _validate_skill_source_kind(path, field, kind, defaults, items, skill_file):
 
 
 def _parse_skill_source(path, field, value):
-    entry = _expect_object(
+    entry = _expect_table(
         path,
         field,
         value,
@@ -270,7 +269,7 @@ def _parse_skill_source(path, field, value):
 
 
 def _parse_rule_source(path, field, key, value):
-    entry = _expect_object(
+    entry = _expect_table(
         path,
         field,
         value,
@@ -304,13 +303,14 @@ def manifest_path(root=None):
 def load_catalog_manifest(path=None, *, root=None):
     target = Path(path) if path is not None else manifest_path(root)
     try:
-        raw = read_json(target)
+        with target.open("rb") as stream:
+            raw = tomllib.load(stream)
     except (OSError, ValueError) as error:
         raise ValueError(
             f"Cannot load catalog manifest {target}: {error}"
         ) from error
 
-    data = _expect_object(
+    data = _expect_table(
         target,
         "root",
         raw,
@@ -318,7 +318,7 @@ def load_catalog_manifest(path=None, *, root=None):
         required={"skills", "rules"},
     )
 
-    skills_raw = _expect_object(
+    skills_raw = _expect_table(
         target,
         "skills",
         data["skills"],
@@ -351,7 +351,7 @@ def load_catalog_manifest(path=None, *, root=None):
         seen_repos.add(source.repository)
         skill_sources.append(source)
 
-    rules_raw = _expect_object(
+    rules_raw = _expect_table(
         target,
         "rules",
         data["rules"],
@@ -368,7 +368,7 @@ def load_catalog_manifest(path=None, *, root=None):
         if "default_targets" in rules_raw
         else ()
     )
-    raw_rule_sources = _expect_object(
+    raw_rule_sources = _expect_table(
         target,
         "rules.sources",
         rules_raw["sources"],
