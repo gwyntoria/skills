@@ -651,23 +651,19 @@ class Screen:
             offset = self.scroll(key, offset, lines, footer_rows=footer_rows)
 
     @staticmethod
-    def views_footer(view_label, layout_label, extra_hints):
-        hints = [f"← {view_label} →"]
-        if layout_label:
-            hints.append(f"Tab {layout_label}")
+    def views_footer(view_label, extra_hints):
+        hints = [f"← → / Tab  {view_label}"]
         hints.extend(extra_hints)
         hints.append("↑↓ Scroll  │  Enter / Esc Main menu  │  q Exit")
         return "  │  ".join(hints)
 
     @staticmethod
-    def cycle_view(key, view_index, view_count, layout_index, layout_count):
-        if key in (curses.KEY_LEFT, curses.KEY_RIGHT):
-            step = -1 if key == curses.KEY_LEFT else 1
-            return (view_index + step) % view_count, layout_index
-        if layout_count and key in (9, curses.KEY_BTAB):
-            step = -1 if key == curses.KEY_BTAB else 1
-            return view_index, (layout_index + step) % layout_count
-        return view_index, layout_index
+    def cycle_view(key, view_index, view_count):
+        if key in (curses.KEY_LEFT, curses.KEY_BTAB):
+            return (view_index - 1) % view_count
+        if key in (curses.KEY_RIGHT, 9):
+            return (view_index + 1) % view_count
+        return view_index
 
     def views(
         self,
@@ -675,30 +671,20 @@ class Screen:
         render,
         *,
         views,
-        layouts=(),
         actions=None,
         extra_hints=(),
         hotkeys=None,
         view_index=0,
-        layout_index=0,
     ):
         offset = 0
         action_rows = int(actions is not None)
         while True:
             width = self.window.getmaxyx()[1] - 1
-            raw = (
-                render(view_index, layout_index, width)
-                if layouts
-                else render(view_index, width)
-            )
+            raw = render(view_index, width)
             if actions is not None:
                 raw = [*raw, ""]
             lines = self.details(raw)
-            footer = self.views_footer(
-                views[view_index],
-                layouts[layout_index] if layouts else "",
-                extra_hints,
-            )
+            footer = self.views_footer(views[view_index], extra_hints)
             footer_rows = self.footer_row_count(footer)
             offset = self.scroll(
                 -1,
@@ -720,12 +706,10 @@ class Screen:
             if key in QUIT:
                 raise Quit
             if hotkeys and key in hotkeys:
-                return hotkeys[key], view_index, layout_index
-            next_view, next_layout = self.cycle_view(
-                key, view_index, len(views), layout_index, len(layouts)
-            )
-            if (next_view, next_layout) != (view_index, layout_index):
-                view_index, layout_index, offset = next_view, next_layout, 0
+                return hotkeys[key], view_index
+            next_view = self.cycle_view(key, view_index, len(views))
+            if next_view != view_index:
+                view_index, offset = next_view, 0
                 continue
             offset = self.scroll(
                 key,

@@ -1,11 +1,10 @@
-"""Structured install results with Brief/Detailed and A/B layouts."""
+"""Structured install results with Brief and Detailed views."""
 
 from dataclasses import dataclass
 
 from .screen import ANSI, paint
 
 
-LAYOUTS = ("A: Table", "B: Status")
 VIEWS = ("Brief", "Detailed")
 
 
@@ -53,7 +52,6 @@ class InstallReport:
     groups: tuple[GroupResult, ...]
     notice: str = ""
     group_heading: str = "Repository"
-    group_unit: tuple[str, str] = ("repository", "repositories")
     group_short: str = "repos"
     item_unit: tuple[str, str] = ("skill", "skills")
 
@@ -114,7 +112,6 @@ def merge_retry_report(report, retried_groups, notice=""):
         groups=tuple(merged),
         notice=notice,
         group_heading=report.group_heading,
-        group_unit=report.group_unit,
         group_short=report.group_short,
         item_unit=report.item_unit,
     )
@@ -150,7 +147,6 @@ def finalize_retry_report(report, retried_groups, retry_round, extra_notice=""):
         groups=merged.groups,
         notice=notice,
         group_heading=merged.group_heading,
-        group_unit=merged.group_unit,
         group_short=merged.group_short,
         item_unit=merged.item_unit,
     )
@@ -202,9 +198,7 @@ def totals(report):
     ok_items = sum(len(group.ok_items) for group in report.groups)
     fail_items = sum(len(group.failed_items) for group in report.groups)
     catalog_errors = sum(bool(group.catalog_error) for group in report.groups)
-    ok_groups = sum(group.has_success for group in report.groups)
-    fail_groups = sum(group.has_failure for group in report.groups)
-    return ok_items, fail_items, catalog_errors, ok_groups, fail_groups
+    return ok_items, fail_items, catalog_errors
 
 
 def plural(count, singular, plural_word=None):
@@ -212,24 +206,14 @@ def plural(count, singular, plural_word=None):
     return f"{count} {singular if count == 1 else word}"
 
 
-def mode_bar(view_index, layout_index):
+def mode_bar(view_index):
     view_pills = [
         paint("1;30;47", f" {name} ")
         if index == view_index
         else paint("2", f" {name} ")
         for index, name in enumerate(VIEWS)
     ]
-    layout_pills = [
-        paint("1;30;46", f" {name} ")
-        if index == layout_index
-        else paint("2", f" {name} ")
-        for index, name in enumerate(LAYOUTS)
-    ]
-    return (
-        f"{' '.join(view_pills)} {paint('2', '(← →)')}"
-        f"  {paint('2', '│')}  "
-        f"{' '.join(layout_pills)} {paint('2', '(Tab)')}"
-    )
+    return f"{' '.join(view_pills)} {paint('2', '(← → / Tab)')}"
 
 
 def wrap_tokens(tokens, indent, width, prefix=""):
@@ -262,111 +246,6 @@ def group_failure_reason(group):
     if len(reasons) == 1:
         return reasons[0]
     return f"{len(reasons)} errors" if reasons else "install failed"
-
-
-def status_failed_group(group, brief, item_unit):
-    singular, plural_word = item_unit
-    if brief:
-        if group.catalog_error:
-            count = "catalog unavailable"
-        elif group.has_success:
-            count = (
-                f"{len(group.failed_items)}/{len(group.items)} {plural_word}"
-            )
-        else:
-            count = plural(len(group.failed_items), singular, plural_word)
-        return [
-            f"  {paint('1;31', '✗')} {paint('1', group.name)}"
-            f"  {paint('2', f'({count})')}  — {group_failure_reason(group)}"
-        ]
-    if group.catalog_error:
-        return [
-            f"  {paint('1;33', group.name)}",
-            f"    {paint('1;31', '✗')} Catalog unavailable"
-            f"  {paint('2', '—')} {group.catalog_error}",
-        ]
-    rows = [
-        f"  {paint('1;33', group.name)}"
-        f" {paint('2', f'({len(group.failed_items)} failed)')}"
-    ]
-    for item in group.failed_items:
-        reason = f"  {paint('2', '—')} {item.note}" if item.note else ""
-        rows.append(f"    {paint('1;31', '✗')} {paint('1', item.name)}{reason}")
-    return rows
-
-
-def status_succeeded_group(group, brief, item_unit):
-    singular, plural_word = item_unit
-    if brief:
-        count = (
-            f"{len(group.ok_items)}/{len(group.items)} {plural_word}"
-            if group.has_failure
-            else plural(len(group.ok_items), singular, plural_word)
-        )
-        return [
-            f"  {paint('1;32', '✓')} {paint('1', group.name)}"
-            f"  {paint('2', f'({count})')}"
-        ]
-    rows = [
-        f"  {paint('1;33', group.name)} {paint('2', f'({len(group.ok_items)})')}"
-    ]
-    digits = len(str(len(group.ok_items)))
-    for number, item in enumerate(group.ok_items, 1):
-        note = f"  {paint('33', f'({item.note})')}" if item.note else ""
-        rows.append(f"    {number:>{digits}}. {paint('1', item.name)}{note}")
-    return rows
-
-
-def render_status(report, view_index, _width):
-    """Status Buckets: Failed section first, then Succeeded, grouped by source."""
-    brief = view_index == 0
-    ok_items, fail_items, catalog_errors, ok_groups, fail_groups = totals(
-        report
-    )
-    summary_parts = [
-        paint("1;32" if ok_items else "2", f"{ok_items} succeeded"),
-        paint(
-            "1;31" if (fail_items or catalog_errors) else "2",
-            f"{fail_items} failed",
-        ),
-    ]
-    if catalog_errors:
-        summary_parts.append(
-            paint("1;33", f"{plural(catalog_errors, 'catalog')} unavailable")
-        )
-    lines = [
-        mode_bar(view_index, 1),
-        "",
-        f"Results: {', '.join(summary_parts)}",
-        paint("2", report.subtitle),
-    ]
-    if report.notice:
-        lines.append(paint("33", report.notice))
-
-    group_singular, group_plural = report.group_unit
-    sections = (
-        (
-            [group for group in report.groups if group.has_failure],
-            "1;31",
-            f"Failed · {plural(fail_groups, group_singular, group_plural)}",
-            status_failed_group,
-        ),
-        (
-            [group for group in report.groups if group.has_success],
-            "1;32",
-            f"Succeeded · {plural(ok_groups, group_singular, group_plural)}",
-            status_succeeded_group,
-        ),
-    )
-    for groups, color, heading, format_group in sections:
-        if not groups:
-            continue
-        lines.extend(["", paint(color, heading)])
-        for index, group in enumerate(groups):
-            if index and not brief:
-                lines.append("")
-            lines.extend(format_group(group, brief, report.item_unit))
-    return lines
 
 
 def table_brief(report, width):
@@ -453,9 +332,9 @@ def table_detailed(report, width):
     return lines
 
 
-def render_table(report, view_index, width):
+def render_install_results(report, view_index, width):
     """Dashboard: table in Brief, compact per-group cards in Detailed."""
-    ok_items, fail_items, catalog_errors, _, _ = totals(report)
+    ok_items, fail_items, catalog_errors = totals(report)
     clean_groups = sum(group.status == "ok" for group in report.groups)
     total_items = ok_items + fail_items
     _, item_plural = report.item_unit
@@ -468,7 +347,7 @@ def render_table(report, view_index, width):
         summary += f"  ·  {paint('1;33', f'{catalog_errors} catalog err')}"
 
     header = [
-        mode_bar(view_index, 0),
+        mode_bar(view_index),
         "",
         summary,
         paint("2", report.subtitle),
@@ -485,8 +364,3 @@ def render_table(report, view_index, width):
         else table_detailed(report, width)
     )
     return [*header, *body]
-
-
-def render_install_results(report, view_index, layout_index, width):
-    renderers = (render_table, render_status)
-    return renderers[layout_index](report, view_index, width)

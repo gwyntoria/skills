@@ -19,7 +19,6 @@ from .pet_ui import manage_pets
 from .screen import Back, Quit, paint, number_shortcut
 from .results import (
     VIEWS,
-    LAYOUTS,
     GroupResult,
     ItemOutcome,
     InstallReport,
@@ -204,7 +203,6 @@ class Session:
     def show_install_results(self, title, report, retry):
         """Display structured install results with action bar and retry picker."""
         view_index = 0
-        layout_index = 0
         retry_round = 0
         try:
             while True:
@@ -221,20 +219,18 @@ class Session:
                 )
                 choice = self.screen.views(
                     title,
-                    lambda view, layout, width, current=report: (
-                        render_install_results(current, view, layout, width)
+                    lambda view, width, current=report: (
+                        render_install_results(current, view, width)
                     ),
                     views=VIEWS,
-                    layouts=LAYOUTS,
                     actions=results_actions(report, retried=retry_round > 0),
                     extra_hints=results_hints(report),
                     hotkeys=hotkeys,
                     view_index=view_index,
-                    layout_index=layout_index,
                 )
                 if choice is None:
                     return
-                action, view_index, layout_index = choice
+                action, view_index = choice
                 targets = (
                     items
                     if action == "retry_all"
@@ -365,7 +361,6 @@ class Session:
             subtitle=f"User-wide · {', '.join(AGENTS[agent] for agent in agents)}",
             groups=tuple(groups.values()),
             group_heading="Agent",
-            group_unit=("agent", "agents"),
             group_short="agents",
             item_unit=("item", "items"),
         )
@@ -1061,7 +1056,6 @@ class RuleInstall(Installation):
             subtitle=subtitle,
             groups=tuple(groups.values()),
             group_heading="Source",
-            group_unit=("source", "sources"),
             group_short="sources",
             item_unit=("rule", "rules"),
         )
