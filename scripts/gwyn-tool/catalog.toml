@@ -72,8 +72,8 @@ default_targets = []
 
 [rules.sources.gwyntoria]
 repository = "gwyntoria/skills"
-defaults = ["analysis-writing"]
+defaults = ["text-output"]
 
 [rules.sources.waza]
 repository = "tw93/Waza"
-defaults = ["anti-patterns", "chinese"]
+# defaults = ["anti-patterns", "chinese"]

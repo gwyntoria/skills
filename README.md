@@ -123,7 +123,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 | 规则 | 说明 |
 | --- | --- |
 | [`code-comments.md`](rules/code-comments.md) | 对修改代码注释的约束 |
-| [`analysis-writing.md`](rules/analysis-writing.md) | 面向调研报告、技术/商业分析与长文写作的高信息密度行文规范 |
+| [`text-output.md`](rules/text-output.md) | 统一 Agent 回复、评论和长文的信息取舍、叙述顺序与语言表达 |
 | [`markdown-references-and-images.md`](rules/markdown-references-and-images.md) | 按项目安装，统一 Markdown 笔记的来源脚注、`References` 条目和图片路径 |
 
 ### 已归档
