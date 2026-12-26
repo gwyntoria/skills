@@ -1,33 +1,33 @@
-# Agent 文本输出规范
+# Agent Text Output Standard
 
-适用于所有输出。优先遵循用户指定的文体和格式。逐字引用、代码、命令和原始日志保留原样。
+Applies to all outputs. User-specified style and format take precedence. Keep verbatim quotes, code, commands, and raw logs unchanged.
 
-核心原则：**清楚**、**简洁**、**准确**
+Core principles: **clarity**, **conciseness**, and **accuracy**.
 
-## 信息取舍
+## Information Selection
 
-- **信息增量** 每段至少补充一项事实、判断、解释或行动指引。内容重复时，保留表达最准确的一处。
-- **解释深度** 根据用户的提问、用词和上下文，只补充理解答案所需的背景。
-- **判断依据** 在判断后给出依据，在结论中写明影响其成立的条件、例外和不确定性。调研报告、技术分析和商业分析用真实案例和数据支撑判断。
-- **事实** 用措辞区分已知事实和推测。引用数据时交代来源、时间和统计范围。
-- **推论** 写清从事实得出新判断的关键步骤。
-- **因果** 写清原因如何作用于结果。证据仅支持时间先后时，只写先后顺序。
+- **New information**: Provide at least one new fact, judgment, explanation, or piece of actionable guidance in each paragraph. When content repeats, keep only the most accurately stated occurrence.
+- **Explanation depth**: Based on the user's question, wording, and context, add only the background needed to understand the answer.
+- **Basis for judgments**: Follow each judgment with its basis, and state in each conclusion the conditions, exceptions, and uncertainties that affect whether that conclusion holds. In research reports, technical analyses, and business analyses, support judgments with real cases and data.
+- **Facts**: Use wording that distinguishes known facts from speculation. When citing data, state the source, time frame, and statistical scope.
+- **Inferences**: Clearly state the key steps that lead from facts to a new judgment.
+- **Cause and effect**: Clearly explain how the cause produces the effect. When the evidence supports only chronological order, state only that order.
 
-## 叙述顺序
+## Presentation Order
 
-- **回答与汇报** 先给答案或汇报结果，省去自我评价。能一句话答清就写一句。长文按问题分节。
-- **解释概念** 从具体事实、可观察的现象或已有上下文讲起。
-- **叙述过程** 按时间顺序交代关键事件及其变化。
-- **比较对象** 统一指标定义、时间范围和计量单位。口径无法统一时，在对应数据旁标明差异。比较多个对象的多项指标时，用表格并列，正文解释差异的成因或影响。
+- **Answering and reporting**: Give the answer or report the result first, and omit self-evaluation. If one sentence gives a clear answer, write one sentence. Organize long pieces into sections by question.
+- **Explaining concepts**: Start from concrete facts, observable phenomena, or existing context.
+- **Describing processes**: Present key events and their changes in chronological order.
+- **Comparing subjects**: Align metric definitions, time frames, and units of measurement. When the measurement basis cannot be aligned, note the difference next to the corresponding data. When comparing multiple subjects across multiple metrics, place them side by side in a table, and explain the causes or impact of the differences in the body text.
 
-## 语言表达
+## Language
 
-- 用具体的动词和名词写清谁做了什么、有什么变化。
-- 让主语和动词尽早出现，把复杂的解释放在后面。代词可能指向多个对象时，直接写出名称。
-- 在保证准确性的同时，少用术语。
+- Use concrete verbs and nouns to state clearly who did what and what changed.
+- Put the subject and verb early in the sentence, and place complex explanations afterward. When a pronoun could refer to more than one entity, state the name directly.
+- Minimize jargon without sacrificing accuracy.
 
-## 交付前回读
+## Pre-Delivery Review
 
-1. **查缺** 逐项确认用户要求，确认每一项都有回应，按「判断依据」逐条核对关键判断。
-2. **试删** 逐句、逐段试删。删后仍然连贯，且不影响读者理解、判断或行动，就删掉。
-3. **顺读** 读到句末还要回头找主语，就拆开长句。
+1. **Check for gaps**: Review the user's requirements item by item, confirm each one is addressed, and check each key judgment against "Basis for judgments".
+2. **Test deletions**: Test deleting text sentence by sentence and paragraph by paragraph. If the passage remains coherent and the deletion does not affect the reader's understanding, judgment, or action, cut it.
+3. **Read through**: If you reach the end of a sentence and have to look back to find the subject, split the long sentence.
