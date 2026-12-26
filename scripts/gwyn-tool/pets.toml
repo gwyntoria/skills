@@ -15,9 +15,25 @@ ref = "main"
 path = "LiLi"
 
 [[pets]]
+id = "RyuJJi"
+name = "RyuJJi"
+description = "ITZY Ryujin"
+repository = "gwyntoria/bestiary"
+ref = "main"
+path = "RyuJJi"
+
+[[pets]]
 id = "RyeoWoo"
 name = "RyeoWoo"
 description = "ITZY Chaeryeong"
 repository = "gwyntoria/bestiary"
 ref = "main"
 path = "RyeoWoo"
+
+[[pets]]
+id = "NAong"
+name = "NAong"
+description = "ITZY Yuna"
+repository = "gwyntoria/bestiary"
+ref = "main"
+path = "NAong"
