@@ -1,0 +1,6 @@
+interface:
+  display_name: "Pi Subagent Routing"
+  short_description: "Route authorized subagents by role or delegate to Pi"
+  default_prompt: "Use $pi-subagent-routing to route authorized subagent roles or delegate Explorer, Implementer, and Fixer tasks to Pi."
+policy:
+  allow_implicit_invocation: false

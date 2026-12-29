@@ -6,6 +6,7 @@ description: >
   delegation. When running in non-Pi host agents (such as Codex,
   Antigravity, or Claude Code), use only when explicitly asked to delegate
   subagents or implementation execution to Pi via the local pi CLI.
+disable-model-invocation: true
 ---
 
 # Pi Subagent Routing
