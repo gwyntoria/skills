@@ -32,7 +32,7 @@ usage() {
     printf '  update    Alias for install\n'
     printf '  tool      Open the Agent menu using local repository modules or GitHub main (requires an interactive terminal)\n'
     printf '  help      Show this help message\n'
-    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI and Homebrew packages, including supported Agent plugins and extensions.\n'
+    printf '\nDefault: update Skills, Codex, Claude Code, Pi, Antigravity CLI and Homebrew packages, including supported Agent extensions.\n'
     printf 'Updates run directly from the installed script.\n'
 }
 
@@ -498,7 +498,7 @@ run_update() {
     return 0
 }
 
-# 插件/扩展独立于本体更新；旧版本缺少能力时仅跳过相应项目。
+# 扩展独立于本体更新；旧版本缺少能力时仅跳过相应项目。
 run_pi_extensions() {
     local executable="$1" help
     if [ -n "$executable" ]; then
@@ -509,98 +509,6 @@ run_pi_extensions() {
         fi
     fi
     AGENT_RESULTS+=("skip"$'\t'"Pi Extensions"$'\t'"Pi unavailable or lacks update --extensions")
-}
-
-require_python() {
-    local feature="$1"
-    if ! command -v python3 >/dev/null 2>&1 ||
-        ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 10))'; then
-        printf 'Error: %s requires Python 3.10 or later (python3).\n' "$feature" >&2
-        return 1
-    fi
-}
-
-parse_claude_plugins() {
-    # 将解析器随更新脚本安装，标准输入留给插件列表 JSON。
-    python3 -B -c '
-import os
-import sys
-import json
-
-
-plugins = json.load(sys.stdin)
-if not isinstance(plugins, list):
-    raise ValueError("expected an array from claude plugin list --json")
-entries = []
-for plugin in plugins:
-    if not isinstance(plugin, dict):
-        raise ValueError("invalid Claude plugin record")
-    scope = plugin.get("scope")
-    if scope not in ("user", "project", "local", "managed"):
-        continue
-    project = plugin.get("projectPath")
-    if scope in ("project", "local"):
-        if not isinstance(project, str) or os.path.realpath(
-            project
-        ) != os.path.realpath(os.getcwd()):
-            continue
-    name = plugin.get("id")
-    if (
-        not isinstance(name, str)
-        or not name
-        or name.startswith("-")
-        or any(c in name for c in "\t\r\n")
-    ):
-        raise ValueError("invalid Claude plugin id")
-    if name.endswith(("@inline", "@skills-dir", "@synced", "@builtin")):
-        continue
-    entry = (name, scope)
-    if entry not in entries:
-        entries.append(entry)
-for name, scope in entries:
-    print(name + "\t" + scope)
-'
-}
-
-run_claude_plugins() {
-    local executable="$1" help plugins entries plugin scope rc
-    if [ -z "$executable" ]; then
-        # AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"Claude unavailable in current PATH")
-        AGENT_RESULTS+=("skip"$'\t'"Claude Plugins"$'\t'"Claude unavailable in current PATH")
-        return
-    fi
-    # help=$("$executable" plugin marketplace update --help 2>/dev/null) || help=
-    # if [[ "$help" = *'marketplace update'* ]]; then
-    #     run_update 'Claude Plugin Marketplace' "$executable" "$executable" plugin marketplace update
-    # else
-    #     AGENT_RESULTS+=("skip"$'\t'"Claude Plugin Marketplace"$'\t'"installed Claude lacks marketplace update")
-    # fi
-    help=$("$executable" plugin list --help 2>/dev/null) || help=
-    if [[ "$help" != *--json* ]] || ! require_python "Claude plugin updates"; then
-        AGENT_RESULTS+=("skip"$'\t'"Claude Plugins"$'\t'"requires plugin list --json and Python 3.10+")
-        return
-    fi
-    plugins=$("$executable" plugin list --json)
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        AGENT_RESULTS+=("fail"$'\t'"Claude Plugins (list)"$'\t'"$rc")
-        return
-    fi
-    # 只解析官方 JSON，不读取 Claude 私有安装文件；忽略其他项目及非安装型插件。
-    entries=$(parse_claude_plugins <<<"$plugins")
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        AGENT_RESULTS+=("fail"$'\t'"Claude Plugins (parse list)"$'\t'"$rc")
-        return
-    fi
-    if [ -z "$entries" ]; then
-        AGENT_RESULTS+=("skip"$'\t'"Claude Plugins"$'\t'"no installed plugins in current context")
-        return
-    fi
-    while IFS=$'\t' read -r plugin scope; do
-        run_update "Claude Plugin $plugin [$scope]" "$executable" \
-            "$executable" plugin update "$plugin" --scope "$scope" <&3
-    done 3<&0 <<<"$entries"
 }
 
 run_agents() {
@@ -653,7 +561,6 @@ run_agents() {
             AGENT_RESULTS+=("skip"$'\t'"${names[$i]}"$'\t'"${reasons[$i]}")
             case "${commands[$i]}" in
             # codex) AGENT_RESULTS+=("skip"$'\t'"Codex Plugin Marketplace"$'\t'"${reasons[$i]}") ;;
-            claude) run_claude_plugins "${paths[$i]}" ;;
             pi) run_pi_extensions "${paths[$i]}" ;;
             esac
             continue
@@ -666,7 +573,6 @@ run_agents() {
             ;;
         claude)
             run_update 'Claude Code' "$executable" "$executable" update
-            run_claude_plugins "$executable"
             ;;
         pi)
             run_update Pi "$executable" "$executable" update --self
