@@ -387,6 +387,13 @@ class Screen:
         self.window.timeout(delay)
         return self.window.getch()
 
+    def read_key(self, delay=-1):
+        self.window.timeout(delay)
+        try:
+            return self.window.get_wch()
+        except curses.error:
+            return -1
+
     def menu(
         self,
         title,

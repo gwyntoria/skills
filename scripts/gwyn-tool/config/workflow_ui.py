@@ -19,12 +19,14 @@ from .screen import BACK, QUIT, ENTER, Back, Quit, paint
 from .execution import AGENTS
 from .selection import Selection
 from .ui_helpers import (
+    SearchState,
     draw_box,
     pad_ansi,
     short_path,
     merge_split,
     visible_width,
     truncate_plain,
+    render_search_bar,
 )
 from .list_local_ui import (
     LOCATION_SHORT,
@@ -2201,6 +2203,7 @@ class RemoteBrowseMatrix:
         self.source_index = 0
         self.status_index = 0
         self.queued: dict[str, set[str]] = {}
+        self.search = SearchState()
         self.rows: list[RemoteRow] = []
         self.sources: list[str] = ["All sources"]
         self.errors: list[str] = []
@@ -2293,7 +2296,7 @@ class RemoteBrowseMatrix:
             }
         self.local_map = _local_lookup(self.local_buckets, self.kind)
 
-    def _filtered_rows(self) -> list[RemoteRow]:
+    def _filtered_rows_with_total(self) -> tuple[list[RemoteRow], int]:
         rows = self.rows
         if self.source_index > 0 and self.source_index < len(self.sources):
             wanted = self.sources[self.source_index]
@@ -2305,7 +2308,27 @@ class RemoteBrowseMatrix:
             rows = [r for r in rows if r.name in self.local_map]
         elif status == "Defaults":
             rows = [r for r in rows if r.is_default]
+        total_before_search = len(rows)
+        if self.search.has_query:
+            rows = [
+                r
+                for r in rows
+                if self.search.matches(r.display_name, r.name, r.repo)
+            ]
+        return rows, total_before_search
+
+    def _filtered_rows(self) -> list[RemoteRow]:
+        rows, _ = self._filtered_rows_with_total()
         return rows
+
+    def _restore_cursor(self, focused_key: tuple[str, str] | None):
+        rows = self._filtered_rows()
+        if focused_key is not None:
+            for idx, row in enumerate(rows):
+                if (row.repo, row.name) == focused_key:
+                    self.cursor = idx
+                    return
+        self.cursor = 0
 
     def _cell(self, row: RemoteRow, bucket: LocalBucket) -> str:
         item = self.local_map.get(row.name, {}).get(bucket.key)
@@ -2320,7 +2343,7 @@ class RemoteBrowseMatrix:
         return paint("2", "  ·  ")
 
     def _render_body(self, width: int, height: int) -> list[str]:
-        rows = self._filtered_rows()
+        rows, total_before_search = self._filtered_rows_with_total()
         self.cursor = max(0, min(self.cursor, max(0, len(rows) - 1)))
 
         src_lbl = self.sources[self.source_index % len(self.sources)]
@@ -2347,10 +2370,29 @@ class RemoteBrowseMatrix:
         else:
             top_bar = top_left
 
+        search_bar = (
+            render_search_bar(self.search, len(rows), total_before_search, width)
+            if self.search.visible
+            else None
+        )
+        top_section = [top_bar, search_bar] if search_bar is not None else [top_bar]
+
         rule = paint("2", "─" * max(12, width))
         if not rows:
-            lines = [top_bar, rule, ""]
-            if self.errors:
+            lines = [*top_section, rule, ""]
+            if self.search.has_query:
+                msg = (
+                    f"No remote items match '/{self.search.query.strip()}' "
+                    f"({src_lbl} · {st_lbl})."
+                )
+                hint = (
+                    "Edit query, press [Ctrl+U] to clear, or [Esc] to cancel."
+                    if self.search.active
+                    else "Press [Esc] to clear search, [/] to edit, or adjust Source/Status filters."
+                )
+                lines.append(f"  {paint('2', truncate_plain(msg, max(10, width - 2)))}")
+                lines.append(f"  {paint('2', truncate_plain(hint, max(10, width - 2)))}")
+            elif self.errors:
                 for err in self.errors[:4]:
                     lines.append(f"  {paint('33', truncate_plain(err, max(10, width - 2)))}")
             else:
@@ -2375,10 +2417,12 @@ class RemoteBrowseMatrix:
         )
 
         inspector_h = 4
-        table_h = max(3, height - 5 - inspector_h)
+        table_h = max(
+            3, height - (6 if search_bar is not None else 5) - inspector_h
+        )
         start, end = _window_slice(len(rows), self.cursor, table_h)
 
-        lines = [top_bar, rule, hdr, rule]
+        lines = [*top_section, rule, hdr, rule]
         for idx in range(start, end):
             row = rows[idx]
             is_cur = idx == self.cursor
@@ -2460,7 +2504,46 @@ class RemoteBrowseMatrix:
         self.queued.clear()
         self.event = paint("36", "Returned from Install; refreshed local coverage.")
 
-    def _handle_key(self, key: int):
+    def _handle_key(self, key: int | str):
+        rows = self._filtered_rows()
+        if self.search.active:
+            focused_key = None
+            if rows:
+                cur = rows[max(0, min(self.cursor, len(rows) - 1))]
+                focused_key = (cur.repo, cur.name)
+            action = self.search.handle_input(key)
+            if action == "nav" and rows:
+                self.cursor = max(0, min(self.cursor, len(rows) - 1))
+                if key == curses.KEY_UP:
+                    self.cursor = (self.cursor - 1) % len(rows)
+                elif key == curses.KEY_DOWN:
+                    self.cursor = (self.cursor + 1) % len(rows)
+                elif key == curses.KEY_PPAGE:
+                    self.cursor = max(0, self.cursor - 8)
+                elif key == curses.KEY_NPAGE:
+                    self.cursor = min(len(rows) - 1, self.cursor + 8)
+                elif key == curses.KEY_HOME:
+                    self.cursor = 0
+                elif key == curses.KEY_END:
+                    self.cursor = len(rows) - 1
+            elif action in ("edit", "cancel"):
+                self._restore_cursor(focused_key)
+                if action == "cancel":
+                    self.event = paint("2", "Cleared search filter.")
+            return
+
+        if key == ord("/"):
+            self.search.open()
+            return
+        if key == 27 and self.search.has_query:
+            focused_key = None
+            if rows:
+                cur = rows[max(0, min(self.cursor, len(rows) - 1))]
+                focused_key = (cur.repo, cur.name)
+            self.search.clear()
+            self._restore_cursor(focused_key)
+            self.event = paint("2", "Cleared search filter.")
+            return
         if len(self.sources) > 1:
             if key in (curses.KEY_RIGHT, 9, ord("s"), ord("S")):
                 self.source_index = (self.source_index + 1) % len(self.sources)
@@ -2476,6 +2559,8 @@ class RemoteBrowseMatrix:
             return
         if key in (ord("g"), ord("G")):
             self.scope = "project" if self.scope == "global" else "global"
+            self.search.clear()
+            self.cursor = 0
             self._refresh_local()
             self.event = paint("36", f"Scope: {self.scope.title()}.")
             return
@@ -2484,7 +2569,6 @@ class RemoteBrowseMatrix:
             self.event = paint("36", "Refreshed local coverage.")
             return
 
-        rows = self._filtered_rows()
         if not rows:
             return
         if key in (curses.KEY_UP, ord("k")):
@@ -2515,10 +2599,18 @@ class RemoteBrowseMatrix:
 
     def _draw(self):
         title = f"{self.kind} / Browse Remote  ·  {_scope_pill(self.scope)}"
-        footer = (
-            "↑↓ Row  │  ←→/Tab/s Source  │  f Status  │  Space Queue  │  "
-            "Enter Install  │  g Scope  │  r Refresh  │  Esc Back  │  q Exit"
-        )
+        if self.search.active:
+            footer = (
+                "Type to filter  │  ↑↓ Row  │  Enter Apply  │  "
+                "Ctrl+U Clear  │  Esc Cancel"
+            )
+        else:
+            esc_hint = "Esc Clear" if self.search.has_query else "Esc Back"
+            footer = (
+                "↑↓ Row  │  ←→/Tab/s Source  │  f Status  │  / Search  │  "
+                "Space Queue  │  Enter Install  │  g Scope  │  r Refresh  │  "
+                f"{esc_hint}  │  q Exit"
+            )
         _draw_viewport_frame(
             self.screen,
             title,
@@ -2531,9 +2623,19 @@ class RemoteBrowseMatrix:
     def run(self):
         while True:
             self._draw()
-            key = self.screen.key()
+            key = (
+                self.screen.read_key()
+                if self.search.active
+                else self.screen.key()
+            )
+            if self.search.active:
+                self._handle_key(key)
+                continue
             if key in QUIT:
                 raise Quit
+            if key == 27 and self.search.has_query:
+                self._handle_key(key)
+                continue
             if key in BACK:
                 return
             self._handle_key(key)

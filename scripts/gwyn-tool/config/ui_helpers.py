@@ -63,6 +63,132 @@ def short_path(path):
     return abbreviate_home(str(path))
 
 
+def _tail_truncate(text, limit):
+    if limit <= 0:
+        return ""
+    if visible_width(text) <= limit:
+        return str(text)
+    if limit == 1:
+        return "…"
+    out = []
+    used = 1
+    for char in reversed(str(text)):
+        width = cells_for(char)
+        if used + width > limit:
+            break
+        out.append(char)
+        used += width
+    return "…" + "".join(reversed(out))
+
+
+class SearchState:
+    """Shared real-time filter state for TUI list views."""
+
+    def __init__(self):
+        self.active = False
+        self.query = ""
+
+    @property
+    def has_query(self):
+        return bool(self.query.strip())
+
+    @property
+    def visible(self):
+        return self.active or self.has_query
+
+    @property
+    def tokens(self):
+        return tuple(self.query.lower().split())
+
+    def open(self):
+        self.active = True
+
+    def clear(self):
+        self.active = False
+        self.query = ""
+
+    def matches(self, *fields):
+        tokens = self.tokens
+        if not tokens:
+            return True
+        haystack = " ".join(str(field) for field in fields if field).lower()
+        return all(token in haystack for token in tokens)
+
+    def handle_input(self, key):
+        """Process one key in search input mode.
+
+        Returns one of: 'commit', 'cancel', 'edit', 'nav', 'noop'.
+        """
+        if key == -1 or key == curses.KEY_RESIZE:
+            return "noop"
+        if isinstance(key, str):
+            code = ord(key) if len(key) == 1 else -1
+            ch = key
+        else:
+            code = key
+            ch = chr(key) if 32 <= key <= 0x10FFFF and key != 127 else ""
+
+        if code in (10, 13, curses.KEY_ENTER):
+            self.active = False
+            if not self.query.strip():
+                self.query = ""
+            return "commit"
+        if code == 27:
+            self.clear()
+            return "cancel"
+        if code in (curses.KEY_BACKSPACE, 8, 127):
+            if self.query:
+                self.query = self.query[:-1]
+            return "edit"
+        if code == 21:  # Ctrl+U
+            self.query = ""
+            return "edit"
+        if code in (
+            curses.KEY_UP,
+            curses.KEY_DOWN,
+            curses.KEY_PPAGE,
+            curses.KEY_NPAGE,
+            curses.KEY_HOME,
+            curses.KEY_END,
+        ):
+            return "nav"
+        if ch and ch.isprintable() and code != 127:
+            self.query += ch
+            return "edit"
+        return "noop"
+
+
+def render_search_bar(search, matched, total, width):
+    """Render an inline search/filter bar for active input or locked filter."""
+    count_color = "1;32" if matched else "1;31"
+    if search.active:
+        badge = paint("1;30;46", " SEARCH ")
+        right = paint(count_color, f"{matched}/{total} matches")
+        reserved = visible_width(badge) + visible_width(right) + 5
+        query_w = max(4, width - reserved)
+        shown = _tail_truncate(search.query, query_w)
+        left = f"{badge} {paint('1;97', '/' + shown)}{paint('1;96', '▌')}"
+    else:
+        badge = paint("1;30;43", " FILTER ")
+        count_txt = paint(count_color, f"({matched}/{total})")
+        hint = paint("2", "/ edit · Esc clear")
+        reserved = visible_width(badge) + visible_width(count_txt) + 5
+        hint_w = visible_width(hint) + 2
+        if width - reserved - hint_w >= 8:
+            right = hint
+            query_w = max(4, width - reserved - hint_w)
+        else:
+            right = ""
+            query_w = max(4, width - reserved)
+        shown = _tail_truncate(search.query.strip(), query_w)
+        left = f"{badge} {paint('1;97', '/' + shown)}  {count_txt}"
+
+    if right and visible_width(left) + visible_width(right) + 2 <= width:
+        gap = width - visible_width(left) - visible_width(right)
+        return left + (" " * gap) + right
+    return left
+
+
 def draw_box(title, body_lines, width, *, border_color="2", title_color="1;97"):
     """Render a rounded Unicode box of exact visible width."""
     inner = max(4, width - 4)

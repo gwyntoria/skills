@@ -33,11 +33,13 @@ from .screen import (
     wrap_footer,
 )
 from .ui_helpers import (
+    SearchState,
     pad_ansi,
     short_path,
     merge_split,
     visible_width,
     truncate_plain,
+    render_search_bar,
 )
 
 
@@ -451,6 +453,7 @@ class SkillLocalMatrix:
         self.show_builtins = False
         self.buckets: list[LocalBucket] = []
         self.queued: set[str] = set()
+        self.search = SearchState()
         self.last_event: str | None = None
         self.refresh(auto_builtins=True)
 
@@ -511,7 +514,7 @@ class SkillLocalMatrix:
         if announce:
             self.last_event = paint("36", "Refreshed local skill inventory.")
 
-    def _build_rows(self) -> tuple[list[str], list[MatrixRow]]:
+    def _build_rows_with_total(self) -> tuple[list[str], list[MatrixRow], int]:
         by_name: dict[str, dict[str, LocalItem]] = {}
         for bucket in self.buckets:
             for item in bucket.items:
@@ -556,12 +559,33 @@ class SkillLocalMatrix:
         )
         self.source_index = max(0, min(self.source_index, len(sources) - 1))
         selected_source = sources[self.source_index]
-        filtered = (
+        source_filtered = (
             all_rows
             if self.source_index == 0
             else [row for row in all_rows if row.origin == selected_source]
         )
+        if self.search.has_query:
+            filtered = [
+                row
+                for row in source_filtered
+                if self.search.matches(row.name, row.origin)
+            ]
+        else:
+            filtered = source_filtered
+        return sources, filtered, len(source_filtered)
+
+    def _build_rows(self) -> tuple[list[str], list[MatrixRow]]:
+        sources, filtered, _ = self._build_rows_with_total()
         return sources, filtered
+
+    def _restore_cursor(self, focused_name: str | None):
+        _, rows = self._build_rows()
+        if focused_name is not None:
+            for idx, row in enumerate(rows):
+                if row.name == focused_name:
+                    self.cursor = idx
+                    return
+        self.cursor = 0
 
     @staticmethod
     def _cell(item: LocalItem | None) -> str:
@@ -622,7 +646,7 @@ class SkillLocalMatrix:
         return lines
 
     def render_body(self, width: int, height: int) -> list[str]:
-        sources, rows = self._build_rows()
+        sources, rows, total_before_search = self._build_rows_with_total()
         src_label = sources[self.source_index]
         src_pill = paint(
             "1;30;46" if self.source_index else "1;30;47", f" {src_label} "
@@ -650,17 +674,34 @@ class SkillLocalMatrix:
         else:
             top_bar = top_left
 
+        search_bar = (
+            render_search_bar(self.search, len(rows), total_before_search, width)
+            if self.search.visible
+            else None
+        )
+        top_section = [top_bar, search_bar] if search_bar is not None else [top_bar]
+
         rule = paint("2", "─" * max(12, width))
         if not rows:
-            root_str = "~" if self.scope == "global" else short_path(self.project)
-            empty_msg = f"No skills installed in {self.scope} scope ({root_str})."
-            hint_msg = (
-                "Press [i] to show built-in skills or [g] to switch scope."
-                if self.builtin_count and not self.show_builtins
-                else "Press [g] to switch scope or [r] to refresh."
-            )
+            if self.search.has_query:
+                empty_msg = (
+                    f"No skills match '/{self.search.query.strip()}' in {src_label}."
+                )
+                hint_msg = (
+                    "Edit query, press [Ctrl+U] to clear, or [Esc] to cancel."
+                    if self.search.active
+                    else "Press [Esc] to clear search, [/] to edit, or [Tab] to switch source."
+                )
+            else:
+                root_str = "~" if self.scope == "global" else short_path(self.project)
+                empty_msg = f"No skills installed in {self.scope} scope ({root_str})."
+                hint_msg = (
+                    "Press [i] to show built-in skills or [g] to switch scope."
+                    if self.builtin_count and not self.show_builtins
+                    else "Press [g] to switch scope or [r] to refresh."
+                )
             return [
-                top_bar,
+                *top_section,
                 rule,
                 "",
                 f"  {paint('2', truncate_plain(empty_msg, max(10, width - 2)))}",
@@ -671,7 +712,9 @@ class SkillLocalMatrix:
         focused = rows[self.cursor]
         detail_lines = self._render_detail_strip(focused, width)
 
-        table_h = max(3, height - 5 - len(detail_lines))
+        table_h = max(
+            3, height - (6 if search_bar is not None else 5) - len(detail_lines)
+        )
         start, end = _window_slice(len(rows), self.cursor, table_h)
 
         col_buckets = self.buckets
@@ -751,10 +794,46 @@ class SkillLocalMatrix:
         pos_w = w_name + (w_src + 2 if show_source else 0)
         pos_row = f"  {pad_ansi(paint('2', pos), pos_w)}  {paint('2', totals)}"
 
-        return [top_bar, *table_lines, pos_row, rule, *detail_lines]
+        return [*top_section, *table_lines, pos_row, rule, *detail_lines]
 
-    def handle_key(self, key: int) -> bool:
+    def handle_key(self, key: int | str) -> bool:
         sources, rows = self._build_rows()
+        if self.search.active:
+            focused_name = (
+                rows[max(0, min(self.cursor, len(rows) - 1))].name if rows else None
+            )
+            action = self.search.handle_input(key)
+            if action == "nav" and rows:
+                self.cursor = max(0, min(self.cursor, len(rows) - 1))
+                if key == curses.KEY_UP:
+                    self.cursor = (self.cursor - 1) % len(rows)
+                elif key == curses.KEY_DOWN:
+                    self.cursor = (self.cursor + 1) % len(rows)
+                elif key == curses.KEY_PPAGE:
+                    self.cursor = max(0, self.cursor - 8)
+                elif key == curses.KEY_NPAGE:
+                    self.cursor = min(len(rows) - 1, self.cursor + 8)
+                elif key == curses.KEY_HOME:
+                    self.cursor = 0
+                elif key == curses.KEY_END:
+                    self.cursor = len(rows) - 1
+            elif action in ("edit", "cancel"):
+                self._restore_cursor(focused_name)
+                if action == "cancel":
+                    self.last_event = paint("2", "Cleared search filter.")
+            return True
+
+        if key == ord("/"):
+            self.search.open()
+            return True
+        if key == 27 and self.search.has_query:
+            focused_name = (
+                rows[max(0, min(self.cursor, len(rows) - 1))].name if rows else None
+            )
+            self.search.clear()
+            self._restore_cursor(focused_name)
+            self.last_event = paint("2", "Cleared search filter.")
+            return True
         if key in (curses.KEY_RIGHT, 9, ord("f"), ord("F")):
             self.source_index = (self.source_index + 1) % len(sources)
             self.cursor = 0
@@ -778,6 +857,7 @@ class SkillLocalMatrix:
             self.scope = "project" if self.scope == "global" else "global"
             self.source_index = 0
             self.cursor = 0
+            self.search.clear()
             cleared = len(self.queued)
             self.queued.clear()
             target = self.home if self.scope == "global" else self.project
@@ -866,15 +946,22 @@ class SkillLocalMatrix:
 
     def _draw(self):
         title = f"Skill / List / Local  ·  {_scope_pill(self.scope)}"
-        action_hint = (
-            "Space Mark  │  Enter Remove  │  "
-            if self.on_remove is not None
-            else ""
-        )
-        footer = (
-            f"↑↓ Row  │  ←→/Tab/f Source  │  {action_hint}"
-            "i Built-ins  │  g Scope  │  r Refresh  │  Esc Back  │  q Exit"
-        )
+        if self.search.active:
+            footer = (
+                "Type to filter  │  ↑↓ Row  │  Enter Apply  │  "
+                "Ctrl+U Clear  │  Esc Cancel"
+            )
+        else:
+            action_hint = (
+                "Space Mark  │  Enter Remove  │  "
+                if self.on_remove is not None
+                else ""
+            )
+            esc_hint = "Esc Clear" if self.search.has_query else "Esc Back"
+            footer = (
+                f"↑↓ Row  │  ←→/Tab/f Source  │  / Search  │  {action_hint}"
+                f"i Built-ins  │  g Scope  │  r Refresh  │  {esc_hint}  │  q Exit"
+            )
         _draw_viewport_frame(
             self.screen,
             title,
@@ -887,9 +974,19 @@ class SkillLocalMatrix:
     def run(self):
         while True:
             self._draw()
-            key = self.screen.key()
+            key = (
+                self.screen.read_key()
+                if self.search.active
+                else self.screen.key()
+            )
+            if self.search.active:
+                self.handle_key(key)
+                continue
             if key in QUIT:
                 raise Quit
+            if key == 27 and self.search.has_query:
+                self.handle_key(key)
+                continue
             if key in BACK:
                 return
             self.handle_key(key)
@@ -916,6 +1013,7 @@ class RuleLocalExplorer:
         self.cursor = 0
         self.buckets: list[LocalBucket] = []
         self.queued: set[Path] = set()
+        self.search = SearchState()
         self.preview_cache: dict[Path, RulePreview] = {}
         self.last_event: str | None = None
         self.refresh()
@@ -948,31 +1046,82 @@ class RuleLocalExplorer:
             (bucket.key, bucket.label, bucket.count) for bucket in self.buckets
         ]
 
-    def _visible_rows(self) -> tuple[list[tuple[str, object]], list[int]]:
+    def _visible_rows_with_total(
+        self,
+    ) -> tuple[list[tuple[str, object]], list[int], int]:
         tabs = self._tabs()
         self.tab_index = max(0, min(self.tab_index, len(tabs) - 1))
         active_key = tabs[self.tab_index][0]
 
         rows: list[tuple[str, object]] = []
         selectable: list[int] = []
+        total_before_search = 0
         if active_key == "all":
             for bucket in self.buckets:
                 if not bucket.items:
                     continue
-                rows.append(
-                    ("header", (f"{bucket.label} · {bucket.path}", bucket.count))
+                total_before_search += len(bucket.items)
+                matched_items = (
+                    [
+                        item
+                        for item in bucket.items
+                        if self.search.matches(
+                            item.name, item.display_origin, item.origin
+                        )
+                    ]
+                    if self.search.has_query
+                    else list(bucket.items)
                 )
-                for item in bucket.items:
+                if not matched_items:
+                    continue
+                rows.append(
+                    (
+                        "header",
+                        (f"{bucket.label} · {bucket.path}", len(matched_items)),
+                    )
+                )
+                for item in matched_items:
                     selectable.append(len(rows))
                     rows.append(("item", item))
         else:
             for bucket in self.buckets:
                 if bucket.key != active_key:
                     continue
-                for item in bucket.items:
+                total_before_search += len(bucket.items)
+                matched_items = (
+                    [
+                        item
+                        for item in bucket.items
+                        if self.search.matches(
+                            item.name, item.display_origin, item.origin
+                        )
+                    ]
+                    if self.search.has_query
+                    else list(bucket.items)
+                )
+                for item in matched_items:
                     selectable.append(len(rows))
                     rows.append(("item", item))
+        return rows, selectable, total_before_search
+
+    def _visible_rows(self) -> tuple[list[tuple[str, object]], list[int]]:
+        rows, selectable, _ = self._visible_rows_with_total()
         return rows, selectable
+
+    @staticmethod
+    def _item_key(item: LocalItem) -> tuple[str, str, str]:
+        return (item.location_key, item.name, item.path)
+
+    def _restore_cursor(self, focused_key: tuple[str, str, str] | None):
+        rows, selectable = self._visible_rows()
+        if focused_key is not None:
+            for idx, row_idx in enumerate(selectable):
+                item = rows[row_idx][1]
+                assert isinstance(item, LocalItem)
+                if self._item_key(item) == focused_key:
+                    self.cursor = idx
+                    return
+        self.cursor = 0
 
     def _render_top_bar(self, width: int) -> str:
         tabs = self._tabs()
@@ -1013,20 +1162,42 @@ class RuleLocalExplorer:
         tabs = self._tabs()
         tab_bar = self._render_top_bar(width)
         rule = paint("2", "─" * max(12, width))
-        rows, selectable = self._visible_rows()
-        avail = max(4, height - 2)
+        rows, selectable, total_before_search = self._visible_rows_with_total()
+        search_bar = (
+            render_search_bar(
+                self.search, len(selectable), total_before_search, width
+            )
+            if self.search.visible
+            else None
+        )
+        top_section = [tab_bar, search_bar] if search_bar is not None else [tab_bar]
+        avail = max(4, height - (3 if search_bar is not None else 2))
 
         if not selectable:
             loc_label = tabs[self.tab_index][1]
-            root_str = "~" if self.scope == "global" else short_path(self.project)
-            empty_msg = f"No rules installed in {loc_label} ({self.scope}: {root_str})."
-            hint_msg = (
-                "Press [←/→] for another agent or [g] to switch scope."
-                if len(tabs) > 1
-                else "Press [g] to switch scope or [r] to refresh."
-            )
+            if self.search.has_query:
+                empty_msg = (
+                    f"No rules match '/{self.search.query.strip()}' in {loc_label}."
+                )
+                hint_msg = (
+                    "Edit query, press [Ctrl+U] to clear, or [Esc] to cancel."
+                    if self.search.active
+                    else (
+                        "Press [Esc] to clear search, [/] to edit, or [←/→] for another location."
+                        if len(tabs) > 1
+                        else "Press [Esc] to clear search or [/] to edit."
+                    )
+                )
+            else:
+                root_str = "~" if self.scope == "global" else short_path(self.project)
+                empty_msg = f"No rules installed in {loc_label} ({self.scope}: {root_str})."
+                hint_msg = (
+                    "Press [←/→] for another agent or [g] to switch scope."
+                    if len(tabs) > 1
+                    else "Press [g] to switch scope or [r] to refresh."
+                )
             return [
-                tab_bar,
+                *top_section,
                 rule,
                 "",
                 f"  {paint('2', truncate_plain(empty_msg, max(10, width - 2)))}",
@@ -1167,7 +1338,7 @@ class RuleLocalExplorer:
                 )
                 right_lines.append(paint("2", truncate_plain(msg, right_w)))
 
-        body = [tab_bar, rule]
+        body = [*top_section, rule]
         if wide:
             body.extend(merge_split(left_lines, right_lines, left_w))
         else:
@@ -1176,9 +1347,53 @@ class RuleLocalExplorer:
             body.extend(right_lines[:6])
         return body
 
-    def handle_key(self, key: int) -> bool:
+    def handle_key(self, key: int | str) -> bool:
         tabs = self._tabs()
         _rows, selectable = self._visible_rows()
+        if self.search.active:
+            focused_key = None
+            if selectable:
+                cur_item = _rows[
+                    selectable[max(0, min(self.cursor, len(selectable) - 1))]
+                ][1]
+                assert isinstance(cur_item, LocalItem)
+                focused_key = self._item_key(cur_item)
+            action = self.search.handle_input(key)
+            if action == "nav" and selectable:
+                self.cursor = max(0, min(self.cursor, len(selectable) - 1))
+                if key == curses.KEY_UP:
+                    self.cursor = (self.cursor - 1) % len(selectable)
+                elif key == curses.KEY_DOWN:
+                    self.cursor = (self.cursor + 1) % len(selectable)
+                elif key == curses.KEY_PPAGE:
+                    self.cursor = max(0, self.cursor - 8)
+                elif key == curses.KEY_NPAGE:
+                    self.cursor = min(len(selectable) - 1, self.cursor + 8)
+                elif key == curses.KEY_HOME:
+                    self.cursor = 0
+                elif key == curses.KEY_END:
+                    self.cursor = len(selectable) - 1
+            elif action in ("edit", "cancel"):
+                self._restore_cursor(focused_key)
+                if action == "cancel":
+                    self.last_event = paint("2", "Cleared search filter.")
+            return True
+
+        if key == ord("/"):
+            self.search.open()
+            return True
+        if key == 27 and self.search.has_query:
+            focused_key = None
+            if selectable:
+                cur_item = _rows[
+                    selectable[max(0, min(self.cursor, len(selectable) - 1))]
+                ][1]
+                assert isinstance(cur_item, LocalItem)
+                focused_key = self._item_key(cur_item)
+            self.search.clear()
+            self._restore_cursor(focused_key)
+            self.last_event = paint("2", "Cleared search filter.")
+            return True
         if len(tabs) > 1:
             if key in (curses.KEY_RIGHT, 9):
                 self.tab_index = (self.tab_index + 1) % len(tabs)
@@ -1198,6 +1413,7 @@ class RuleLocalExplorer:
             self.scope = "project" if self.scope == "global" else "global"
             self.tab_index = 0
             self.cursor = 0
+            self.search.clear()
             cleared = len(self.queued)
             self.queued.clear()
             target = self.home if self.scope == "global" else self.project
@@ -1287,16 +1503,23 @@ class RuleLocalExplorer:
 
     def _draw(self):
         title = f"Rule / List / Local  ·  {_scope_pill(self.scope)}"
-        loc_hint = "←→/Tab/1-5 Location  │  " if len(self._tabs()) > 1 else ""
-        action_hint = (
-            "Space Mark  │  Enter Remove  │  "
-            if self.on_remove is not None
-            else ""
-        )
-        footer = (
-            f"↑↓ Item  │  {loc_hint}{action_hint}"
-            "g Scope  │  r Refresh  │  Esc Back  │  q Exit"
-        )
+        if self.search.active:
+            footer = (
+                "Type to filter  │  ↑↓ Item  │  Enter Apply  │  "
+                "Ctrl+U Clear  │  Esc Cancel"
+            )
+        else:
+            loc_hint = "←→/Tab/1-5 Location  │  " if len(self._tabs()) > 1 else ""
+            action_hint = (
+                "Space Mark  │  Enter Remove  │  "
+                if self.on_remove is not None
+                else ""
+            )
+            esc_hint = "Esc Clear" if self.search.has_query else "Esc Back"
+            footer = (
+                f"↑↓ Item  │  {loc_hint}/ Search  │  {action_hint}"
+                f"g Scope  │  r Refresh  │  {esc_hint}  │  q Exit"
+            )
         _draw_viewport_frame(
             self.screen,
             title,
@@ -1309,9 +1532,19 @@ class RuleLocalExplorer:
     def run(self):
         while True:
             self._draw()
-            key = self.screen.key()
+            key = (
+                self.screen.read_key()
+                if self.search.active
+                else self.screen.key()
+            )
+            if self.search.active:
+                self.handle_key(key)
+                continue
             if key in QUIT:
                 raise Quit
+            if key == 27 and self.search.has_query:
+                self.handle_key(key)
+                continue
             if key in BACK:
                 return
             self.handle_key(key)
