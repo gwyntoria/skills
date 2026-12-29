@@ -60,6 +60,15 @@ function formatDir(cwd: string): string {
 	return label(parts.length <= 3 ? display : `${prefix}…${sep}${parts.slice(-2).join(sep)}`);
 }
 
+function formatGitDir(stdout: string): string | undefined {
+	const [toplevel = "", prefix = ""] = stdout.split(/\r?\n/);
+	if (!toplevel) return undefined;
+	const repoName = basename(toplevel.replace(/[/\\]+$/, "")) || sep;
+	const rel = prefix.replace(/^\/+|\/+$/g, "");
+	if (!rel) return label(repoName);
+	return label(repoName === sep ? `${sep}${rel}` : `${repoName}/${rel}`);
+}
+
 function formatGit(stdout: string): string {
 	let branch = "HEAD";
 	let oid = "";
@@ -260,11 +269,11 @@ export default function (pi: ExtensionAPI) {
 				const cwd = ctx.cwd;
 				try {
 					const options = { cwd, signal, timeout: 1000, maxBuffer: 256 * 1024 };
-					const [result, prefix] = await Promise.all([
+					const [result, revParse] = await Promise.all([
 						pi.exec("git", ["--no-optional-locks", "status", "--porcelain=v2", "--branch"], options),
-						pi.exec("git", ["rev-parse", "--show-prefix"], options),
+						pi.exec("git", ["--no-optional-locks", "rev-parse", "--show-toplevel", "--show-prefix"], options),
 					]);
-					const path = prefix.code === 0 ? label(prefix.stdout.replace(/\/?\r?\n$/, "") || basename(cwd) || sep) : formatDir(cwd);
+					const path = (revParse.code === 0 ? formatGitDir(revParse.stdout) : undefined) ?? formatDir(cwd);
 					if (!signal.aborted) git = result.code === 0 ? { cwd, path, text: formatGit(result.stdout) } : undefined;
 				} catch {
 					if (!signal.aborted) git = undefined;

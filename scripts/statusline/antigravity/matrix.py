@@ -355,6 +355,48 @@ def get_git_status(cwd: str) -> GitInfo | None:
     return _parse_git_porcelain(proc.stdout)
 
 
+def _format_git_dir(toplevel: str, prefix: str) -> str:
+    root = toplevel.rstrip("/\\")
+    repo_name = os.path.basename(root) or os.sep
+    rel = prefix.strip("/")
+    if not rel:
+        return sanitize(repo_name)
+    if repo_name == os.sep:
+        return sanitize(f"{os.sep}{rel}")
+    return sanitize(f"{repo_name}/{rel}")
+
+
+def get_git_dir(cwd: str) -> str | None:
+    if not cwd or not os.path.isdir(cwd):
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                cwd,
+                "rev-parse",
+                "--show-toplevel",
+                "--show-prefix",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=1.0,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0:
+        return None
+    lines = proc.stdout.splitlines()
+    if not lines or not lines[0]:
+        return None
+    toplevel = lines[0]
+    prefix = lines[1] if len(lines) > 1 else ""
+    return _format_git_dir(toplevel, prefix)
+
+
 def matches_quota_window(bucket_id: str, window: str) -> bool:
     lowered = bucket_id.lower()
     tokens = set(re.split(r"[^a-z0-9]+", lowered))
@@ -567,10 +609,12 @@ def build_workspace_pair(payload: dict) -> tuple[str, str]:
     workspace = workspace if isinstance(workspace, dict) else {}
     cwd = workspace.get("current_dir") or payload.get("cwd") or ""
     cwd_str = str(cwd) if isinstance(cwd, str) else ""
-    loc_parts.append(paint(C_TEXT, format_dir(cwd_str)))
-    location = "  ".join(loc_parts)
 
     git = get_git_status(cwd_str)
+    dir_text = (get_git_dir(cwd_str) if git else None) or format_dir(cwd_str)
+    loc_parts.append(paint(C_TEXT, dir_text))
+    location = "  ".join(loc_parts)
+
     if not git:
         return location, ""
 
