@@ -58,11 +58,6 @@ triage = ["grilling", "domain-modeling", "setup-matt-pocock-skills"]
 retro = ["writing-for-agents"]
 
 [[skills.sources]]
-repository = "humanlayer/skills"
-kind = "static_list"
-items = ["show-me"]
-
-[[skills.sources]]
 repository = "titanwings/distilly"
 kind = "github_archive"
 
