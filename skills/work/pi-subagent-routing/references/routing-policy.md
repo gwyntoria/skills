@@ -21,7 +21,7 @@ Authoritative role routing table and policies for Pi (`pi-subagents`) and for no
 Classify only tasks already authorized for delegation. A role match does not authorize dispatch:
 
 - **Explorer**: Fast, read-only codebase reconnaissance, file discovery, symbol lookup, and raw context gathering for downstream tasks.
-- **Analyst**: Read-only deep analysis where the explanation itself is the deliverable—architectural walkthroughs, complex business logic and network/API sequence flows, Mermaid diagrams (e.g., `how`), and delegated design-rationale or git-history investigations (e.g., `why`).
+- **Analyst**: Read-only deep analysis where the explanation itself is the deliverable—architectural walkthroughs, complex business logic and network/API sequence flows, visual diagrams (e.g., `how`), and delegated design-rationale or git-history investigations (e.g., `why`).
 - **Implementer**: Routine implementation scoped to a single module or clear, unambiguous spec.
 - **Fixer**: Targeted fixes addressing concrete review findings or localized test failures.
 - **Complex Implementer**: Cross-module architecture changes, concurrency/state-machine/security-sensitive paths, underspecified implementations requiring design judgment, or tasks where `Implementer` failed repeatedly.

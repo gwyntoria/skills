@@ -21,7 +21,7 @@
 | --- | --- | --- |
 | [`maintain-changelog`](skills/work/maintain-changelog/SKILL.md) | 按 Keep a Changelog 规范编写、更新或审核版本记录 | 有证据支撑的版本条目或分级审核结果 |
 | [`scan-codebase`](skills/work/scan-codebase/SKILL.md) | 阅读实现代码前，先从 Git 历史判断仓库阶段与风险区域 | 当前阶段判断、风险地图和代码阅读顺序 |
-| [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 架构心智模型、模块分工与 Mermaid 运行流程图 |
+| [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 架构心智模型、模块分工与精炼视觉图解（流程图、时序图、调用树等） |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 基于提交与讨论记录的调查结果，引用原文并区分证据、推断与未知 |
 | [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查脚本 |
 | [`pi-subagent-routing`](skills/work/pi-subagent-routing/SKILL.md) | 统一维护 Pi 子代理角色路由表：在 Pi 中获得委派授权后通过 `pi-subagents` 路由全部角色，在 Codex / Antigravity / Claude Code 等宿主中按需将执行类角色派发给本地 `pi` CLI | 内置 `references/routing-policy.md` 单一数据源与 `dispatch-pi.py` 执行脚本 |
@@ -111,7 +111,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 - `hecaitou` 与 `wangshuo` 是使用 [distilly](https://github.com/titanwings/distilly) 从公开材料中提炼的写作和分析方法。输出具有一定启发性，但与本人仍有不少差别，感兴趣的可以阅读他们的文章，再用相同的话题提问 AI。
 - `maintain-changelog` 参考 [keep a changelog](https://keepachangelog.com/en/1.1.0/) 中的编写规则。
 - `scan-codebase` 参考 [The Git Commands I Run Before Reading Any Code](https://piechowski.io/post/git-commands-before-reading-code/) 中提到的 git 命令，适合接手新代码库时运行，了解仓库现状。
-- `how` 与 `why` 参考 [poteto](https://x.com/poteto) 为 Cursor 创建的 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 中的 `how` 与 `why`。
+- `how` 与 `why` 参考 [poteto](https://x.com/poteto) 为 Cursor 创建的 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 中的 `how` 与 `why`；`how` 的视觉表达规范同时参考了 [humanlayer/skills](https://github.com/humanlayer/skills) 中的 `show-me`。
 
 ### 已归档
 
