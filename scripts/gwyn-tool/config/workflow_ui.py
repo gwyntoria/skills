@@ -1678,6 +1678,7 @@ class ContentRemovalWorkbench:
         self.loc_cursor = 0
         self.item_cursor = 0
         self.cascade_links = True
+        self.search = SearchState()
         self.event = paint("2", "Ready.")
 
         self.active_locations: set[str] = set()
@@ -1839,7 +1840,32 @@ class ContentRemovalWorkbench:
                     f"Preselected {len(self.selected_row_ids)} item(s) for removal.",
                 )
             self.preselected_paths.clear()
-        self.item_cursor = max(0, min(self.item_cursor, max(0, len(self.rows) - 1)))
+        visible = self._visible_rows()
+        self.item_cursor = max(0, min(self.item_cursor, max(0, len(visible) - 1)))
+
+    def _visible_rows(self) -> list[RemovalRow]:
+        if not self.search.has_query:
+            return self.rows
+        return [
+            row
+            for row in self.rows
+            if self.search.matches(
+                row.name,
+                row.group,
+                *row.agents,
+                *(self._agent_short(a) for a in row.agents),
+                *row.paths,
+            )
+        ]
+
+    def _restore_cursor(self, focused_row_id: str | None):
+        visible = self._visible_rows()
+        if focused_row_id is not None:
+            for idx, row in enumerate(visible):
+                if row.row_id == focused_row_id:
+                    self.item_cursor = idx
+                    return
+        self.item_cursor = 0
 
     def _selected_entries(self) -> list[dict]:
         if not self.manifest_data:
@@ -1887,8 +1913,20 @@ class ContentRemovalWorkbench:
 
     def _render_body(self, width: int, height: int) -> list[str]:
         loc_defs = self._location_defs()
+        visible_rows = self._visible_rows()
         self.loc_cursor = max(0, min(self.loc_cursor, max(0, len(loc_defs) - 1)))
-        self.item_cursor = max(0, min(self.item_cursor, max(0, len(self.rows) - 1)))
+        self.item_cursor = max(
+            0, min(self.item_cursor, max(0, len(visible_rows) - 1))
+        )
+
+        search_bar = (
+            render_search_bar(
+                self.search, len(visible_rows), len(self.rows), width
+            )
+            if self.search.visible
+            else None
+        )
+        pane_height = max(5, height - (1 if search_bar is not None else 0))
 
         entries = (self.manifest_data or {}).get("entries", [])
         selected_entries = self._selected_entries()
@@ -1928,8 +1966,13 @@ class ContentRemovalWorkbench:
             p1.append(paint("33", truncate_plain(f"! {len(self.warnings)} warning(s)", w1 - 1)))
 
         # Pane 1: Removable items
+        installed_title = (
+            f"INSTALLED ({len(visible_rows)}/{len(self.rows)})"
+            if self.search.has_query
+            else f"INSTALLED ({len(self.rows)})"
+        )
         p2 = [
-            _pane_heading(f"INSTALLED ({len(self.rows)})", self.pane == 1, "1;33"),
+            _pane_heading(installed_title, self.pane == 1, "1;33"),
             paint("2", "─" * max(8, w2 - 1)),
         ]
         if self.scan_error:
@@ -1937,11 +1980,20 @@ class ContentRemovalWorkbench:
             p2.append(paint("33", truncate_plain(self.scan_error, w2 - 1)))
         elif not self.rows:
             p2.append(paint("2", f"No removable {self.kind.lower()}s in selected locations."))
+        elif not visible_rows:
+            msg = f"No {self.kind.lower()}s match '/{self.search.query.strip()}'."
+            hint = (
+                "Edit query, Ctrl+U to clear, or Esc to cancel."
+                if self.search.active
+                else "Esc to clear search or / to edit."
+            )
+            p2.append(paint("2", truncate_plain(msg, w2 - 1)))
+            p2.append(paint("2", truncate_plain(hint, w2 - 1)))
         else:
-            list_h = max(3, height - 5)
-            start, end = _window_slice(len(self.rows), self.item_cursor, list_h)
+            list_h = max(3, pane_height - 5)
+            start, end = _window_slice(len(visible_rows), self.item_cursor, list_h)
             for idx in range(start, end):
-                row = self.rows[idx]
+                row = visible_rows[idx]
                 is_cur = idx == self.item_cursor
                 marked = row.row_id in self.selected_row_ids
                 mark = paint("1;33", "▸") if (is_cur and self.pane == 1) else ("›" if is_cur else " ")
@@ -1953,7 +2005,7 @@ class ContentRemovalWorkbench:
                     f"{mark} {box} {pad_ansi(paint(n_col, truncate_plain(row.name, name_w)), name_w)} "
                     f"{paint('2', loc_tags)}"
                 )
-            cur_row = self.rows[self.item_cursor]
+            cur_row = visible_rows[self.item_cursor]
             p2.append(paint("2", "─" * max(8, w2 - 1)))
             p2.append(
                 paint("2", truncate_plain(f"Group: {cur_row.group} · {cur_row.paths[0]}", w2 - 1))
@@ -1978,7 +2030,7 @@ class ContentRemovalWorkbench:
                 else paint("2", "[ ] Keep linked symlinks [l]")
             )
         if selected_entries and self.inventory is not None:
-            max_preview = max(1, min(4, height - 12))
+            max_preview = max(1, min(4, pane_height - 12))
             blast_lines.append(paint("2", "─" * max(8, w3 - 6)))
             shown = 0
             for entry in selected_entries[:max_preview]:
@@ -2007,12 +2059,12 @@ class ContentRemovalWorkbench:
                 title_color="1;31" if selected_entries else "2",
             )
         )
-        if self.rows and len(p3) + 3 < height:
-            cur = self.rows[self.item_cursor]
+        if visible_rows and len(p3) + 3 < pane_height:
+            cur = visible_rows[self.item_cursor]
             p3.append("")
             p3.append(paint("1", truncate_plain(f"Focused: {cur.name}", w3 - 1)))
             for agent, path_s, etype in zip(cur.agents, cur.paths, cur.types):
-                if len(p3) >= height:
+                if len(p3) >= pane_height:
                     break
                 glyph = paint("36", "↪") if etype == "link" else paint("32", "●")
                 p3.append(
@@ -2021,11 +2073,12 @@ class ContentRemovalWorkbench:
 
         if three_col:
             left_mid = merge_split(p1, p2, w1)
-            return merge_split(left_mid, p3, w1 + 3 + w2)
-        body = merge_split(p1, p2, w1)
-        body.append(paint("2", "─" * width))
-        body.extend(p3[: max(3, height - len(body) - 1)])
-        return body
+            body = merge_split(left_mid, p3, w1 + 3 + w2)
+        else:
+            body = merge_split(p1, p2, w1)
+            body.append(paint("2", "─" * width))
+            body.extend(p3[: max(3, pane_height - len(body) - 1)])
+        return [search_bar, *body] if search_bar is not None else body
 
     def _execute_remove(self) -> bool:
         if self.inventory is None or not self.selected_row_ids:
@@ -2078,7 +2131,58 @@ class ContentRemovalWorkbench:
         self.session.perform(f"{title} / Results", apply)
         return True
 
-    def _handle_key(self, key: int) -> bool:
+    def _handle_key(self, key: int | str) -> bool:
+        visible_rows = self._visible_rows()
+        if self.search.active:
+            focused_id = (
+                visible_rows[
+                    max(0, min(self.item_cursor, len(visible_rows) - 1))
+                ].row_id
+                if visible_rows
+                else None
+            )
+            action = self.search.handle_input(key)
+            if action == "nav" and visible_rows:
+                self.item_cursor = max(
+                    0, min(self.item_cursor, len(visible_rows) - 1)
+                )
+                if key == curses.KEY_UP:
+                    self.item_cursor = (self.item_cursor - 1) % len(visible_rows)
+                elif key == curses.KEY_DOWN:
+                    self.item_cursor = (self.item_cursor + 1) % len(visible_rows)
+                elif key == curses.KEY_PPAGE:
+                    self.item_cursor = max(0, self.item_cursor - 8)
+                elif key == curses.KEY_NPAGE:
+                    self.item_cursor = min(
+                        len(visible_rows) - 1, self.item_cursor + 8
+                    )
+                elif key == curses.KEY_HOME:
+                    self.item_cursor = 0
+                elif key == curses.KEY_END:
+                    self.item_cursor = len(visible_rows) - 1
+            elif action in ("edit", "cancel"):
+                self._restore_cursor(focused_id)
+                if action == "cancel":
+                    self.event = paint("2", "Cleared search filter.")
+            return False
+
+        if key == ord("/"):
+            self.pane = 1
+            self.search.open()
+            return False
+        if key == 27 and self.search.has_query:
+            focused_id = (
+                visible_rows[
+                    max(0, min(self.item_cursor, len(visible_rows) - 1))
+                ].row_id
+                if visible_rows
+                else None
+            )
+            self.search.clear()
+            self._restore_cursor(focused_id)
+            self.event = paint("2", "Cleared search filter.")
+            return False
+
         if key in (curses.KEY_RIGHT, 9):
             self.pane = (self.pane + 1) % 3
             return False
@@ -2087,6 +2191,7 @@ class ContentRemovalWorkbench:
             return False
         if key in (ord("g"), ord("G")):
             self.scope = "project" if self.scope == "global" else "global"
+            self.search.clear()
             self._reset_locations()
             self._rescan()
             self.event = paint("36", f"Switched scope to {self.scope.title()}.")
@@ -2107,15 +2212,30 @@ class ContentRemovalWorkbench:
         if key in (curses.KEY_UP, ord("k")):
             if self.pane == 0 and loc_defs:
                 self.loc_cursor = (self.loc_cursor - 1) % len(loc_defs)
-            elif self.rows:
-                self.item_cursor = (self.item_cursor - 1) % len(self.rows)
+            elif visible_rows:
+                self.item_cursor = (self.item_cursor - 1) % len(visible_rows)
             return False
         if key in (curses.KEY_DOWN, ord("j")):
             if self.pane == 0 and loc_defs:
                 self.loc_cursor = (self.loc_cursor + 1) % len(loc_defs)
-            elif self.rows:
-                self.item_cursor = (self.item_cursor + 1) % len(self.rows)
+            elif visible_rows:
+                self.item_cursor = (self.item_cursor + 1) % len(visible_rows)
             return False
+        if self.pane != 0 and visible_rows:
+            if key == curses.KEY_PPAGE:
+                self.item_cursor = max(0, self.item_cursor - 8)
+                return False
+            if key == curses.KEY_NPAGE:
+                self.item_cursor = min(
+                    len(visible_rows) - 1, self.item_cursor + 8
+                )
+                return False
+            if key == curses.KEY_HOME:
+                self.item_cursor = 0
+                return False
+            if key == curses.KEY_END:
+                self.item_cursor = len(visible_rows) - 1
+                return False
         if key == ord(" "):
             if self.pane == 0 and loc_defs:
                 if not (self.kind == "Rule" and self.scope == "project"):
@@ -2126,20 +2246,41 @@ class ContentRemovalWorkbench:
                         self.active_locations.add(lk)
                     self._rescan()
                     self.event = paint("36", "Updated scanned locations.")
-            elif self.rows:
-                rid = self.rows[self.item_cursor].row_id
+            elif visible_rows:
+                self.item_cursor = max(
+                    0, min(self.item_cursor, len(visible_rows) - 1)
+                )
+                rid = visible_rows[self.item_cursor].row_id
                 if rid in self.selected_row_ids:
                     self.selected_row_ids.remove(rid)
                 else:
                     self.selected_row_ids.add(rid)
             return False
-        if key in (ord("a"), ord("A")) and self.rows:
-            self.selected_row_ids = {row.row_id for row in self.rows}
-            self.event = paint("33", f"Marked all {len(self.rows)} item(s).")
+        if key in (ord("a"), ord("A")) and visible_rows:
+            if self.search.has_query:
+                visible_ids = {row.row_id for row in visible_rows}
+                self.selected_row_ids.update(visible_ids)
+                self.event = paint(
+                    "33",
+                    f"Marked {len(visible_ids)} matching item(s) ({len(self.selected_row_ids)} total).",
+                )
+            else:
+                self.selected_row_ids = {row.row_id for row in self.rows}
+                self.event = paint("33", f"Marked all {len(self.rows)} item(s).")
             return False
         if key in (ord("n"), ord("N")):
-            self.selected_row_ids.clear()
-            self.event = paint("2", "Cleared removal selection.")
+            if self.search.has_query:
+                visible_ids = {row.row_id for row in visible_rows}
+                removed = len(self.selected_row_ids & visible_ids)
+                self.selected_row_ids.difference_update(visible_ids)
+                rem = len(self.selected_row_ids)
+                suffix = f" ({rem} marked remain)." if rem else "."
+                self.event = paint(
+                    "2", f"Unmarked {removed} matching item(s){suffix}"
+                )
+            else:
+                self.selected_row_ids.clear()
+                self.event = paint("2", "Cleared removal selection.")
             return False
         if key in ENTER:
             return self._execute_remove()
@@ -2147,11 +2288,22 @@ class ContentRemovalWorkbench:
 
     def _draw(self):
         title = f"{self.kind} / Remove  ·  {_scope_pill(self.scope)}"
-        link_hint = "l Link Cascade  │  " if (self.kind == "Skill" and self.scope == "global") else ""
-        footer = (
-            f"←→/Tab Pane  │  ↑↓ Move  │  Space Mark  │  a/n All/None  │  "
-            f"{link_hint}g Scope  │  r Rescan  │  Enter Review & Remove  │  Esc Back  │  q Exit"
-        )
+        if self.search.active:
+            footer = (
+                "Type to filter  │  ↑↓ Item  │  Enter Apply  │  "
+                "Ctrl+U Clear  │  Esc Cancel"
+            )
+        else:
+            link_hint = (
+                "l Link Cascade  │  "
+                if (self.kind == "Skill" and self.scope == "global")
+                else ""
+            )
+            esc_hint = "Esc Clear" if self.search.has_query else "Esc Back"
+            footer = (
+                f"←→/Tab Pane  │  ↑↓ Move  │  / Search  │  Space Mark  │  a/n All/None  │  "
+                f"{link_hint}g Scope  │  r Rescan  │  Enter Review & Remove  │  {esc_hint}  │  q Exit"
+            )
         _draw_viewport_frame(
             self.screen,
             title,
@@ -2164,9 +2316,19 @@ class ContentRemovalWorkbench:
     def run(self) -> bool:
         while True:
             self._draw()
-            key = self.screen.key()
+            key = (
+                self.screen.read_key()
+                if self.search.active
+                else self.screen.key()
+            )
+            if self.search.active:
+                self._handle_key(key)
+                continue
             if key in QUIT:
                 raise Quit
+            if key == 27 and self.search.has_query:
+                self._handle_key(key)
+                continue
             if key in BACK:
                 return False
             if self._handle_key(key):
