@@ -6,15 +6,15 @@ Authoritative role routing table and policies for Pi (`pi-subagents`) and for no
 
 | Role | Agent | Model | Thinking | Access |
 | --- | --- | --- | --- | --- |
-| Explorer | `scout` | `deepseek/deepseek-flash` | `high` | Read-only |
-| Analyst | `oracle` | `openai-codex/gpt-6.3-astra` | `high` | Read-only |
+| Explorer | `scout` | `openai-codex/gpt-6.2-sol` | `low` | Read-only |
+| Analyst | `oracle` | `openai-codex/gpt-6.3-astra` | `medium` | Read-only |
 | Implementer | `worker` | `deepseek/deepseek-flash` | `max` | Read/Write |
 | Fixer | `worker` | `deepseek/deepseek-flash` | `max` | Read/Write |
-| Complex Implementer | `worker` | `openai-codex/gpt-6.3-astra` | `high` | Read/Write |
-| Debugger | `worker` | `openai-codex/gpt-6.3-astra` | `high` | Read/Write |
-| Merger | `worker` | `openai-codex/gpt-6.2-sol` | `medium` | Read/Write |
-| Standards Reviewer | `reviewer` | `openai-codex/gpt-6.2-sol` | `high` | Read-only |
-| Spec Reviewer | `reviewer` | `openai-codex/gpt-6.3-astra` | `high` | Read-only |
+| Complex Implementer | `worker` | `openai-codex/gpt-6.3-astra` | `medium` | Read/Write |
+| Debugger | `worker` | `openai-codex/gpt-6.3-astra` | `medium` | Read/Write |
+| Merger | `worker` | `openai-codex/gpt-6.2-sol` | `low` | Read/Write |
+| Standards Reviewer | `reviewer` | `openai-codex/gpt-6.3-astra` | `low` | Read-only |
+| Spec Reviewer | `reviewer` | `openai-codex/gpt-6.3-astra` | `medium` | Read-only |
 
 ## Role Selection
 
