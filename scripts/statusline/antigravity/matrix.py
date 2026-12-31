@@ -48,6 +48,12 @@ MAX_RAMP: tuple[RGB, ...] = (
     (247, 242, 255),
 )
 
+# Effort colors matching Antigravity CLI defaults
+EFFORT_LOW: RGB = (158, 206, 106)
+EFFORT_MEDIUM: RGB = (255, 158, 100)
+EFFORT_HIGH: RGB = (247, 118, 142)
+XHIGH_GRADIENT: tuple[RGB, RGB] = ((255, 92, 108), (199, 125, 255))
+
 WIDTH_MARGIN = 2
 TWO_COLUMN_MIN_WIDTH = 80
 THREE_COLUMN_MIN_WIDTH = 104
@@ -75,10 +81,10 @@ EFFORT_ALIASES: dict[str, str] = {
 EFFORT_META: dict[str, tuple[str, int, RGB]] = {
     "off": ("Off", 0, C_MUTED),
     "minimal": ("Min", 1, (150, 162, 188)),
-    "low": ("Low", 2, C_CYAN),
-    "medium": ("Med", 3, C_WARN),
-    "high": ("High", 4, (250, 148, 84)),
-    "xhigh": ("XHigh", 5, C_ERR),
+    "low": ("Low", 2, EFFORT_LOW),
+    "medium": ("Med", 3, EFFORT_MEDIUM),
+    "high": ("High", 4, EFFORT_HIGH),
+    "xhigh": ("XHigh", 5, XHIGH_GRADIENT[0]),
 }
 
 STATE_MAP: dict[str, tuple[RGB, str]] = {
@@ -133,6 +139,28 @@ def bg(rgb: RGB) -> str:
 
 def paint(rgb: RGB, text: str, bold: bool = False) -> str:
     return f"{fg(rgb)}{BOLD if bold else ''}{text}{RESET}"
+
+
+def lerp_rgb(start: RGB, end: RGB, t: float) -> RGB:
+    clamped = max(0.0, min(1.0, t))
+    return (
+        round(start[0] + (end[0] - start[0]) * clamped),
+        round(start[1] + (end[1] - start[1]) * clamped),
+        round(start[2] + (end[2] - start[2]) * clamped),
+    )
+
+
+def paint_gradient(text: str, start: RGB, end: RGB, bold: bool = False) -> str:
+    if not text:
+        return ""
+    if len(text) == 1:
+        return paint(start, text, bold=bold)
+    steps = len(text) - 1
+    parts = [
+        f"{fg(lerp_rgb(start, end, idx / steps))}{ch}" if ch != " " else " "
+        for idx, ch in enumerate(text)
+    ]
+    return f"{BOLD if bold else ''}{''.join(parts)}{RESET}"
 
 
 def sanitize(text: str) -> str:
@@ -540,10 +568,13 @@ def effort_meter(level: str | None) -> str:
     if meta is None:
         return ""
     name, filled, color = meta
-    return (
-        f"  {paint(color, f'{name} ' + '▰' * filled)}"
-        f"{paint(C_TRACK, '▱' * (5 - filled))}"
-    )
+    filled_text = f"{name} " + "▰" * filled
+    if level == "xhigh":
+        rendered = paint_gradient(filled_text, *XHIGH_GRADIENT)
+    else:
+        rendered = paint(color, filled_text)
+    empty = paint(C_TRACK, "▱" * (5 - filled)) if filled < 5 else ""
+    return f"  {rendered}{empty}"
 
 
 def build_agent_pair(payload: dict, model: dict) -> tuple[str, str]:
