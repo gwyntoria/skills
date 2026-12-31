@@ -33,6 +33,14 @@
 | --- | --- | --- |
 | [`review-chinese-writing`](skills/writing/review-chinese-writing/SKILL.md) | 审读面向普通读者的中文非虚构稿件，判断能否发布 | 两阶段评审报告：合格判定、必须修改项和按收益排序的提升建议 |
 
+### creative
+
+视觉与创作辅助技能。
+
+| Skill | 适用场景 | 主要输出 |
+| --- | --- | --- |
+| [`image-prompt`](skills/creative/image-prompt/SKILL.md) | 按 5-Part Prompt Formula(Subject / Style / Lighting / Mood / Quality)严格补齐五要素并引导编写与单变量迭代 AI 生图提示词，确认后可派遣子代理直接实现 | 可直接复制的生图 Prompt、五要素拆解、可选 Negative Prompt、迭代微调建议，或子代理生成的图像 |
+
 <details>
 <summary>使用示例</summary>
 
@@ -66,6 +74,14 @@ $why 这个超时阈值被设为当前值？
 $review-chinese-writing 审查刚才编辑的文章
 ```
 
+```text
+$image-prompt
+```
+
+```text
+$image-prompt 帮我写一张雨夜东京街头电影感人像的生图提示词
+```
+
 </details>
 
 ### Skills 安装
@@ -93,6 +109,7 @@ claude plugin marketplace add gwyntoria/skills
 claude plugin install gwyn-space-skills-work@gwyn-space
 claude plugin install gwyn-space-skills-dialog@gwyn-space
 claude plugin install gwyn-space-skills-writing@gwyn-space
+claude plugin install gwyn-space-skills-creative@gwyn-space
 ```
 
 安装或更新插件后，新建会话以加载最新的 skill。
@@ -107,6 +124,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 - `maintain-changelog` 参考 [keep a changelog](https://keepachangelog.com/en/1.1.0/) 中的编写规则。
 - `scan-codebase` 参考 [The Git Commands I Run Before Reading Any Code](https://piechowski.io/post/git-commands-before-reading-code/) 中提到的 git 命令，适合接手新代码库时运行，了解仓库现状。
 - `how` 与 `why` 参考 [poteto](https://x.com/poteto) 为 Cursor 创建的 [pstack](https://github.com/cursor/plugins/tree/main/pstack) 中的 `how` 与 `why`；`how` 的视觉表达规范同时参考了 [humanlayer/skills](https://github.com/humanlayer/skills) 中的 `show-me`。
+- `image-prompt` 提炼自 MagicShot 的 [How to Write AI Image Prompts That Actually Work (2026 Guide)](https://magicshot.ai/blog/ai-image-prompt-writing-guide) 中的 5-Part Prompt Formula 与风格修饰词规范。
 
 ### 已归档
 

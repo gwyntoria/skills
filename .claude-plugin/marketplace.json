@@ -3,7 +3,7 @@
   "owner": {
     "name": "gwyntoria"
   },
-  "description": "Gwyn Space agent skills for engineering, reporting, and Chinese writing.",
+  "description": "Gwyn Space agent skills for engineering, reporting, Chinese writing, and creative workflows.",
   "renames": {
     "gwyn-space-skills": "gwyn-space-skills-work",
     "dialog": "gwyn-space-skills-dialog"
@@ -41,6 +41,14 @@
       "category": "productivity",
       "strict": false,
       "skills": ["./skills/writing/review-chinese-writing"]
+    },
+    {
+      "name": "gwyn-space-skills-creative",
+      "source": "./",
+      "description": "Creative and visual prompt skills.",
+      "category": "productivity",
+      "strict": false,
+      "skills": ["./skills/creative/image-prompt"]
     }
   ]
 }
