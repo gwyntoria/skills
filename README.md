@@ -24,7 +24,6 @@
 | [`how`](skills/work/how/SKILL.md) | 理解代码如何运作、模块归属和架构分层 | 架构心智模型、模块分工与精炼视觉图解（流程图、时序图、调用树等） |
 | [`why`](skills/work/why/SKILL.md) | 追查代码设计动机、历史决策和取舍 | 基于提交与讨论记录的调查结果，引用原文并区分证据、推断与未知 |
 | [`check-format`](skills/work/check-format/SKILL.md) | 检查改动的 Python、Shell、Markdown 文件 | 按文件类型运行格式修正和静态检查脚本 |
-| [`pi-subagent-routing`](skills/work/pi-subagent-routing/SKILL.md) | 统一维护 Pi 子代理角色路由表：在 Pi 中获得委派授权后通过 `pi-subagents` 路由全部角色，在 Codex / Antigravity / Claude Code 等宿主中按需将执行类角色派发给本地 `pi` CLI | 内置 `references/routing-policy.md` 单一数据源与 `dispatch-pi.py` 执行脚本 |
 
 ### writing
 
@@ -65,10 +64,6 @@ $why 这个超时阈值被设为当前值？
 
 ```text
 $review-chinese-writing 审查刚才编辑的文章
-```
-
-```text
-$pi-subagent-routing 按当前计划派发执行任务给 pi
 ```
 
 </details>
@@ -117,6 +112,7 @@ claude plugin install gwyn-space-skills-writing@gwyn-space
 
 - 根据 Git 记录编写中文日报、周报或工作总结。[`daily-weekly-reporting`](archive/skills/daily-weekly-reporting/SKILL.archived.md)
 - 通过本地 `codex exec` 将代码审查、实现、重构、调试和技术验证交给 Codex。[`delegate-codex`](archive/skills/delegate-codex/SKILL.archived.md)
+- 统一维护 Pi 子代理角色路由表：在 Pi 中获得委派授权后通过 `pi-subagents` 路由全部角色，在 Codex / Antigravity / Claude Code 等宿主中按需将执行类角色派发给本地 `pi` CLI。[`pi-subagent-routing`](archive/skills/pi-subagent-routing/SKILL.archived.md)
 
 ## Rules
 

@@ -20,8 +20,7 @@
         "./skills/work/why",
         "./skills/work/maintain-changelog",
         "./skills/work/scan-codebase",
-        "./skills/work/check-format",
-        "./skills/work/pi-subagent-routing"
+        "./skills/work/check-format"
       ]
     },
     {
